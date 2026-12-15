@@ -14,6 +14,7 @@ Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
 ### Changed
 - `rust-mcp-sdk` 1.1.1 (from 0.8.3), with `rust-mcp-schema` 1.0.0 and `rust-mcp-transport` 1.0.1. The SDK no longer pulls in Axum. Code change: `McpServerOptions` takes `message_observer: None`.
+- Only the SDK features a stdio server uses are enabled (`server`, `macros`, `stdio`), as in browser-control-mcp. Its defaults (`client`, `auth`, `sse`, `streamable-http`) brought in `jsonwebtoken` with `aws-lc-rs` built without `prebuilt-nasm`, so the Windows release build stopped with "NASM command not found". `Cargo.lock` drops from 271 to 137 packages and no longer contains `aws-lc-sys`.
 
 ### Tests
 - `tests/mcp_server_discover.rs` runs the binary over stdio with agy's sequence (`server/discover`, `initialize`, `notifications/initialized`, `tools/list`). It fails on 0.8.3. No model, GPU or network is needed; on Unix, stubs stand in for `ffmpeg` and `yt-dlp`.
