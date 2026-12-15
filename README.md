@@ -162,7 +162,7 @@ make install   # release build copied to ~/.cargo/bin (or cargo install --path .
 ```
 
 ### 2. Configure your MCP Client
-This server is fully tested and confirmed to work with **Claude Desktop**, **Gemini CLI**, and **ChatGPT (GPT) CLI**. Configure your AI client to execute the server using any of the following modes.
+This server is fully tested and confirmed to work with **Claude Desktop**, **Gemini CLI**, and **ChatGPT (GPT) CLI**. A request it does not implement, such as the `server/discover` that the Antigravity CLI (agy) sends before `initialize`, gets a JSON-RPC `-32601` error, so the client goes on with the handshake. Configure your AI client to execute the server using any of the following modes.
 
 #### **Universal Configuration (JSON)**
 Most MCP clients (like Claude Desktop or any JSON-based config) use this structure:
