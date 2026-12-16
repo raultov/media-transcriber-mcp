@@ -17,6 +17,13 @@
 # installed into a private prefix that is exported as VULKAN_SDK, which
 # CMake's FindVulkan reads.
 #
+# glslang and spirv-tools are pinned too: on Linux, conda's glslc loads them as
+# shared libraries, so an unpinned solve changes the compiler under us.
+# glslang 16.7.0 emits the RoundingModeRTE execution mode twice when ggml's
+# rte.glsl is included twice (copy_to_quant.comp with SET_ROWS), spirv-opt
+# rejects the module, vulkan-shaders-gen silently drops the set_rows_*_rte
+# shaders, and the link fails with undefined set_rows_*_rte_data symbols.
+#
 # Usage: release-gpu-backend.sh <target-triple>
 set -euo pipefail
 
@@ -27,6 +34,8 @@ VULKAN_PACKAGES=(
   "libvulkan-headers=1.4.357.0"
   "libvulkan-loader=1.4.357.0"
   "shaderc=2026.4"
+  "glslang=16.6.0"
+  "spirv-tools=2026.4"
 )
 
 case "$target" in
