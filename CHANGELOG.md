@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
-## [Unreleased]
+## [0.12.2] - 2026-12-16
 
 ### Fixed
 - **Requests sent before `initialize` are answered.** The server left a request it does not implement unanswered when it came before `initialize`, so the Antigravity CLI (agy 1.5.31), which sends `server/discover` first, waited forever for the server to connect ("MCP: 3 server(s) still connecting") and every headless run hung. The server now answers with a JSON-RPC `-32601` error and serves `initialize` and `tools/list` on the same connection. The cause was in `rust-mcp-sdk` up to 1.1.0, fixed in 1.1.1.
