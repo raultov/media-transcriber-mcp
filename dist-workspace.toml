@@ -19,6 +19,10 @@ targets = [
   "x86_64-unknown-linux-gnu",
   "x86_64-pc-windows-msvc",
 ]
+# dist 0.32 builds aarch64-apple-darwin on macos-14, which GitHub retired on
+# 2026-11-02 ("The configuration 'macos-14-arm64-us-default' is not
+# supported"); macos-15 is the Apple Silicon image that replaces it.
+github-custom-runners = { aarch64-apple-darwin = "macos-15" }
 # Path that installers should place binaries in
 install-path = "CARGO_HOME"
 # Build every target's archives and installers on pull requests too (uploaded
