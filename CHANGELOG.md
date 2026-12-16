@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
+## [Unreleased]
+
+### Fixed
+- **Requests sent before `initialize` are answered.** The server left a request it does not implement unanswered when it came before `initialize`, so the Antigravity CLI (agy 1.5.31), which sends `server/discover` first, waited forever for the server to connect ("MCP: 3 server(s) still connecting") and every headless run hung. The server now answers with a JSON-RPC `-32601` error and serves `initialize` and `tools/list` on the same connection. The cause was in `rust-mcp-sdk` up to 1.1.0, fixed in 1.1.1.
+
+### Changed
+- `rust-mcp-sdk` 1.1.1 (from 0.8.3), with `rust-mcp-schema` 1.0.0 and `rust-mcp-transport` 1.0.1. The SDK no longer pulls in Axum. Code change: `McpServerOptions` takes `message_observer: None`.
+- Only the SDK features a stdio server uses are enabled (`server`, `macros`, `stdio`), as in browser-control-mcp. Its defaults (`client`, `auth`, `sse`, `streamable-http`) brought in `jsonwebtoken` with `aws-lc-rs` built without `prebuilt-nasm`, so the Windows release build stopped with "NASM command not found". `Cargo.lock` drops from 271 to 137 packages and no longer contains `aws-lc-sys`.
+
+### Tests
+- `tests/mcp_server_discover.rs` runs the binary over stdio with agy's sequence (`server/discover`, `initialize`, `notifications/initialized`, `tools/list`). It fails on 0.8.3. No model, GPU or network is needed; on Unix, stubs stand in for `ffmpeg` and `yt-dlp`.
+
+---
+
 ## [0.12.1] - 2026-10-25
 
 ### Fixed

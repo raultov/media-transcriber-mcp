@@ -42,7 +42,7 @@ vulkan = ["whisper-rs/vulkan"]
 metal = ["whisper-rs/metal"]
 
 [dependencies]
-rust-mcp-sdk = { version = "0.8.3", features = ["server", "macros"] }
+rust-mcp-sdk = { version = "1.1.1", default-features = false, features = ["server", "macros", "stdio"] }
 tokio = { version = "1.37.0", features = ["full"] }
 whisper-rs = "0.16"
 anyhow = "1.0.86"
