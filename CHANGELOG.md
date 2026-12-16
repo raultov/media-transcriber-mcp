@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
+## [Unreleased]
+
+### Fixed
+- **Linux release builds failed to link** (`undefined symbol: set_rows_f32_i32_rte_data` and the rest of the `set_rows_*_rte` family) on x86_64 and arm64. conda-forge published glslang 16.7.0 on 2026-12-03, and the release job's unpinned solve picked it up: it emits the `RoundingModeRTE` execution mode twice for ggml's `set_rows` shaders, `glslc -O` rejects the result, and ggml's shader generator drops those shaders without failing the build. `.github/scripts/release-gpu-backend.sh` now pins `glslang=16.6.0` and `spirv-tools=2026.4` next to `shaderc=2026.4`: the newest versions on conda-forge when v0.12.1 was built.
+
+---
+
 ## [0.12.1] - 2026-10-25
 
 ### Fixed
