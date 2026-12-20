@@ -7,7 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
-## [Unreleased]
+## [0.13.0] - 2026-12-20
+
+### Added
+
+- Contract tests for the `tools/list` result and the command line (`tests/contracts/`), and an opt-in end-to-end suite with reference transcripts and a latency and memory benchmark (`tests/e2e_transcribe.rs`, on a local corpus built by `tests/build_golden_corpus.sh`).
+- `make lock` refreshes `Cargo.lock` outside the `media-transcriber/` development workspace (see `AGENTS.md`).
 
 ### Changed
 
