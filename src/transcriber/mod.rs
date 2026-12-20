@@ -1,24 +1,24 @@
 use rust_mcp_sdk::{macros, schema::*};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 use tokio::sync::watch;
 
+use media_transcriber_core::{
+    DEFAULT_IDLE_TIMEOUT, DecodeOptions, Engine, EngineConfig, Language, ModelSpec,
+    ProgressCallback, Replacements, Task, default_threads, sanitize_prompt,
+};
+
+pub mod evictor;
 mod output;
 mod replacement_map;
 
-use crate::audio::backend::GpuSettings;
-use crate::audio::cache::{self, SharedModelCache};
-use crate::audio::replacements::Replacements;
+use crate::audio::transcribe_wav;
 use crate::audio::transcript::{self, OutputFormat};
 use crate::audio::utils::{clean_srt, convert_to_wav, replace_in_srt_text};
 use crate::audio::whisper::{
     DEFAULT_MODEL, WhisperModel, default_cache_dir, get_or_download_model,
     get_or_download_vad_model,
-};
-use crate::audio::{
-    DecodeOptions, ProgressCallback, Task, cached_context, default_threads, normalize_language,
-    sanitize_prompt, transcribe_audio,
 };
 use crate::sources::instagram::{
     download_instagram_audio, download_instagram_subtitles, is_instagram_url,
@@ -81,7 +81,7 @@ struct TranscribeRequest {
     cookies: Option<String>,
     source: MediaSource,
     model: WhisperModel,
-    language: String,
+    language: Language,
     initial_prompt: Option<String>,
     vad: bool,
     replacements: Replacements,
@@ -152,7 +152,7 @@ fn parse_request(
         eprintln!("Ignoring 'model' argument: WHISPER_MODEL_PATH takes precedence");
     }
 
-    let language = normalize_language(args.language.as_deref())
+    let language = Language::parse(args.language.as_deref())
         .map_err(|e| CallToolError::from_message(e.to_string()))?;
     let output_format = OutputFormat::parse(args.output_format.as_deref())
         .map_err(|e| CallToolError::from_message(e.to_string()))?;
@@ -426,20 +426,23 @@ async fn transcribe_with_whisper(
     )
     .map_err(|e| CallToolError::from_message(e.to_string()))?;
 
-    let opts = decode_options(req, resolve_vad_model(req), progress);
+    let model = ModelSpec {
+        whisper: resolved_model,
+        vad: resolve_vad_model(req),
+    };
+    let opts = decode_options(req);
     let output_format = req.output_format;
-    let gpu = engine.gpu;
-    let models = Arc::clone(&engine.models);
+    let engine = Arc::clone(&engine.engine);
 
+    // The engine is locked on the blocking thread, never across an await.
     let handle = tokio::task::spawn_blocking(move || {
         let wav_path = wav_file
             .path()
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("Temporary WAV path is not valid UTF-8"))?;
-        let ctx = cached_context(&models, &resolved_model, gpu)?;
-        let text = transcribe_audio(wav_path, &ctx, &opts, output_format);
-        cache::lock(&models).release(ctx, Instant::now());
-        text
+        let mut engine = evictor::lock(&engine);
+        let transcript = transcribe_wav(&mut engine, &model, wav_path, &opts, progress)?;
+        Ok::<_, anyhow::Error>(transcript::render(output_format, &transcript.segments))
     });
 
     match handle.await {
@@ -454,17 +457,13 @@ async fn transcribe_with_whisper(
 }
 
 /// Beam width of every decode. Changing it changes the transcripts.
-const BEAM_SIZE: i32 = 5;
+const BEAM_SIZE: u8 = 5;
 
 /// The decoder settings for `req`.
 ///
 /// The output format matters here, not only when rendering: `text_speakers`
 /// switches speaker-turn detection on in the decoder itself.
-fn decode_options(
-    req: &TranscribeRequest,
-    vad_model_path: Option<PathBuf>,
-    progress: Option<ProgressCallback>,
-) -> DecodeOptions {
+fn decode_options(req: &TranscribeRequest) -> DecodeOptions {
     DecodeOptions {
         task: if req.task == "translate" {
             Task::Translate
@@ -481,8 +480,6 @@ fn decode_options(
         speaker_turns: req.output_format.needs_speaker_turns(),
         start_offset_secs: req.start_ts.as_deref().map_or(0, parse_timestamp_to_secs),
         replacements: req.replacements.clone(),
-        vad_model_path,
-        progress,
     }
 }
 
@@ -504,14 +501,36 @@ fn resolve_vad_model(req: &TranscribeRequest) -> Option<PathBuf> {
 }
 
 /// Server-wide Whisper settings, fixed at startup from the CLI.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct WhisperEngine {
     /// `WHISPER_MODEL_PATH` override; wins over the per-call `model`.
     pub model_path: Option<PathBuf>,
-    /// Compute backend for decoding.
-    pub gpu: GpuSettings,
-    /// Loaded model, reused across calls (see [`cache`]).
-    pub models: SharedModelCache<whisper_rs::WhisperContext>,
+    /// Keeps the model loaded across calls. Locked only on the blocking
+    /// thread that decodes, and by the idle evictor (see [`evictor`]).
+    pub engine: Arc<Mutex<Engine>>,
+}
+
+impl WhisperEngine {
+    pub fn new(model_path: Option<PathBuf>, config: EngineConfig) -> Self {
+        Self {
+            model_path,
+            engine: Arc::new(Mutex::new(Engine::new(config))),
+        }
+    }
+}
+
+impl Default for WhisperEngine {
+    /// No model override, the CPU and the default idle timeout.
+    fn default() -> Self {
+        Self::new(
+            None,
+            EngineConfig {
+                no_gpu: true,
+                gpu_device: 0,
+                idle_timeout: Some(DEFAULT_IDLE_TIMEOUT),
+            },
+        )
+    }
 }
 
 pub async fn handle_transcribe_media(
@@ -690,7 +709,7 @@ mod tests {
         assert_eq!(req.task, "transcribe");
         assert_eq!(req.output_format, OutputFormat::Text);
         assert_eq!(req.model, DEFAULT_MODEL);
-        assert_eq!(req.language, "auto");
+        assert_eq!(req.language, Language::auto());
         assert_eq!(req.initial_prompt, None);
         assert!(req.vad, "VAD should default to enabled");
         assert!(matches!(req.source, MediaSource::Local));
@@ -1009,11 +1028,7 @@ mod tests {
             ("text_speakers", true),
         ] {
             let req = request_from(json!({ "file_path": "a.mp4", "output_format": format }));
-            assert_eq!(
-                decode_options(&req, None, None).speaker_turns,
-                turns,
-                "{format}"
-            );
+            assert_eq!(decode_options(&req).speaker_turns, turns, "{format}");
         }
     }
 
@@ -1026,23 +1041,21 @@ mod tests {
             "start_timestamp": "00:15:00",
             "replacements": { "Not.cafeta": "knot.kz" }
         }));
-        let vad = PathBuf::from("/models/vad.bin");
-        let opts = decode_options(&req, Some(vad.clone()), None);
+        let opts = decode_options(&req);
         assert_eq!(opts.task, Task::Transcribe);
-        assert_eq!(opts.language, "es");
+        assert_eq!(opts.language.as_str(), "es");
         assert_eq!(opts.initial_prompt.as_deref(), Some("WebMCP"));
         assert_eq!(opts.beam_size, 5);
         assert_eq!(opts.threads, default_threads());
         assert_eq!(opts.start_offset_secs, 900);
         assert_eq!(opts.replacements.apply("Not.cafeta"), "knot.kz");
-        assert_eq!(opts.vad_model_path, Some(vad));
     }
 
     #[test]
     fn test_decode_options_translate_only_for_the_exact_task_name() {
         let task = |name: &str| {
             let req = request_from(json!({ "file_path": "a.mp4", "task": name }));
-            decode_options(&req, None, None).task
+            decode_options(&req).task
         };
         assert_eq!(task("translate"), Task::Translate);
         assert_eq!(task("transcribe"), Task::Transcribe);

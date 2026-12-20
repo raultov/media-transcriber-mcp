@@ -161,6 +161,8 @@ git clone https://github.com/raultov/media-transcriber-mcp && cd media-transcrib
 make install   # release build copied to ~/.cargo/bin (or cargo install --path . --locked)
 ```
 
+Decoding (Whisper, VAD, the model cache and the GPU fallback) is the [`media-transcriber-core`](https://github.com/raultov/media-transcriber-core) crate, fetched from crates.io like any other dependency.
+
 ### 2. Configure your MCP Client
 This server is fully tested and confirmed to work with **Claude Desktop**, **Gemini CLI**, and **ChatGPT (GPT) CLI**. A request it does not implement, such as the `server/discover` that the Antigravity CLI (agy) sends before `initialize`, gets a JSON-RPC `-32601` error, so the client goes on with the handshake. Configure your AI client to execute the server using any of the following modes.
 

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
+## [Unreleased]
+
+### Changed
+
+- Decoding (Whisper, Silero VAD, the loaded-model cache and the GPU/CPU selection) now lives in the [`media-transcriber-core`](https://crates.io/crates/media-transcriber-core) crate, shared with the upcoming `media-transcriber-dictate`. Transcripts, `tools/list` and the command line are unchanged; on stderr, the `VAD: kept …` line now comes after decoding instead of before.
+
 ## [0.12.2] - 2026-12-16
 
 ### Fixed
