@@ -4,81 +4,33 @@
 //! them waiting for it to connect. The handshake must then work on the same
 //! connection.
 //!
+//! The public contract is checked here too: the `tools/list` result and the
+//! command line, against the golden files under `tests/contracts/`. Record
+//! them again with `MT_RECORD_GOLDEN=1` when a change is intended.
+//!
 //! Runs the built binary over stdio. The Whisper model is loaded on the first
 //! tool call, so no model, GPU or network is needed.
 
-use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::json;
+
+use common::{StdioServer, check_golden};
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// A `media-transcriber-mcp` process driven over its stdin/stdout.
-struct StdioServer {
-    child: Child,
-    stdin: ChildStdin,
-    messages: Receiver<Value>,
-}
-
-impl StdioServer {
-    fn spawn(mut command: Command) -> Self {
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("media-transcriber-mcp starts");
-        let stdin = child.stdin.take().expect("piped stdin");
-        let stdout = child.stdout.take().expect("piped stdout");
-        let (sender, messages) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                if sender.send(message).is_err() {
-                    break;
-                }
-            }
-        });
-        Self {
-            child,
-            stdin,
-            messages,
-        }
-    }
-
-    fn send(&mut self, message: &Value) {
-        writeln!(self.stdin, "{message}").expect("write to media-transcriber-mcp");
-        self.stdin
-            .flush()
-            .expect("flush media-transcriber-mcp stdin");
-    }
-
-    /// The response to request `id`, skipping any notification before it.
-    fn response(&self, id: u64) -> Value {
-        loop {
-            let message = self
-                .messages
-                .recv_timeout(RESPONSE_TIMEOUT)
-                .unwrap_or_else(|_| panic!("no response to request {id}"));
-            if message["id"] == id {
-                return message;
-            }
-        }
-    }
-}
-
-impl Drop for StdioServer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
+/// Environment variables the server reads; cleared so the host's settings
+/// cannot leak into the recorded command line.
+const SERVER_ENV: [&str; 4] = [
+    "WHISPER_MODEL_PATH",
+    "WHISPER_NO_GPU",
+    "WHISPER_GPU_DEVICE",
+    "WHISPER_MODEL_IDLE_TIMEOUT",
+];
 
 /// The server checks at startup that `ffmpeg` and `yt-dlp` start, and
 /// `tools/list` never runs them. On Unix, stubs first on `PATH` stand in for
@@ -102,12 +54,42 @@ fn with_tool_stubs(command: &mut Command, dir: &Path) {
 #[cfg(not(unix))]
 fn with_tool_stubs(_command: &mut Command, _dir: &Path) {}
 
+/// The server binary with tool stubs on `PATH` and no server settings from
+/// the environment.
+fn server_command(stubs: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_media-transcriber-mcp"));
+    with_tool_stubs(&mut command, stubs);
+    for var in SERVER_ENV {
+        command.env_remove(var);
+    }
+    command
+}
+
+fn contract(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("contracts")
+        .join(name)
+}
+
+/// Standard output of the server run with `args`, which must succeed.
+fn cli_output(args: &[&str]) -> String {
+    let stubs = tempfile::tempdir().expect("temporary directory");
+    let output = server_command(stubs.path())
+        .args(args)
+        .output()
+        .expect("media-transcriber-mcp runs");
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    // The usage line names the binary as invoked, `.exe` included on Windows.
+    String::from_utf8(output.stdout)
+        .expect("UTF-8 output")
+        .replace("media-transcriber-mcp.exe", "media-transcriber-mcp")
+}
+
 #[test]
 fn server_discover_before_initialize_gets_an_error_and_the_handshake_still_works() {
     let stubs = tempfile::tempdir().expect("temporary directory");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_media-transcriber-mcp"));
-    with_tool_stubs(&mut command, stubs.path());
-    let mut server = StdioServer::spawn(command);
+    let mut server = StdioServer::spawn(server_command(stubs.path()), RESPONSE_TIMEOUT);
 
     server.send(&json!({
         "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {"_meta": {}}
@@ -116,21 +98,12 @@ fn server_discover_before_initialize_gets_an_error_and_the_handshake_still_works
     assert_eq!(discover["error"]["code"], -32601, "{discover}");
     assert!(discover.get("result").is_none(), "{discover}");
 
-    server.send(&json!({
-        "jsonrpc": "2.0", "id": 2, "method": "initialize",
-        "params": {
-            "protocolVersion": "2025-11-25",
-            "capabilities": {},
-            "clientInfo": {"name": "agy", "version": "1.5.31"}
-        }
-    }));
-    let initialize = server.response(2);
+    let initialize = server.handshake(2, "agy");
     assert_eq!(
         initialize["result"]["serverInfo"]["name"], "media-transcriber-mcp",
         "{initialize}"
     );
 
-    server.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     server.send(&json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}));
     let tools = server.response(3);
     let names: Vec<&str> = tools["result"]["tools"]
@@ -140,4 +113,27 @@ fn server_discover_before_initialize_gets_an_error_and_the_handshake_still_works
         .filter_map(|tool| tool["name"].as_str())
         .collect();
     assert!(names.contains(&"transcribe_media"), "{names:?}");
+}
+
+#[test]
+fn tools_list_matches_the_recorded_contract() {
+    let stubs = tempfile::tempdir().expect("temporary directory");
+    let mut server = StdioServer::spawn(server_command(stubs.path()), RESPONSE_TIMEOUT);
+    server.handshake(1, "contract-test");
+
+    server.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}));
+    let tools = server.response(2);
+    let listed = serde_json::to_string_pretty(&tools["result"]).expect("serialise tools/list");
+    check_golden(&contract("tools_list.json"), &format!("{listed}\n"))
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+#[test]
+fn command_line_matches_the_recorded_contract() {
+    check_golden(&contract("cli_help.txt"), &cli_output(&["--help"]))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        cli_output(&["--version"]),
+        format!("media-transcriber-mcp {}\n", env!("CARGO_PKG_VERSION"))
+    );
 }

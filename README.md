@@ -354,6 +354,19 @@ make check-all      # make check + the E2E suite
 
 Clippy thresholds live in `clippy.toml` and the lint levels in `Cargo.toml`'s `[lints]` section. Findings must be fixed by refactoring — never silenced with `#[allow]`.
 
+The public contract — the `tools/list` result and the command line — is compared with the golden files in `tests/contracts/`. When a change to it is intended, record them again with `MT_RECORD_GOLDEN=1 cargo test --test mcp_server_discover`.
+
+`tests/e2e_transcribe.rs` holds reference transcripts and a latency benchmark for `transcribe_media` on real speech. They are ignored by default: they need ffmpeg, a Whisper model and a local corpus, which stays out of the repository because real recordings are rarely redistributable:
+
+```bash
+tests/build_golden_corpus.sh talk.mp3 ../e2e-corpus      # clips + MANIFEST.txt with their hashes
+export MT_E2E_CORPUS=../e2e-corpus MT_E2E_MODEL=~/.cache/media-transcriber-mcp/ggml-base.bin
+MT_RECORD_GOLDEN=1 cargo test --release --test e2e_transcribe transcripts_match_the_goldens -- --ignored
+cargo test --release --test e2e_transcribe -- --ignored --nocapture   # compare + benchmark
+```
+
+The goldens only hold for the machine, model and thread count they were recorded with, so record them before a change and compare after it.
+
 ## Releasing
 
 Tagging `vX.Y.Z` runs the release workflow: it verifies the tag against `Cargo.toml`/`package.json` and the `CHANGELOG.md` section (`preflight`), runs `make check` (`gates`), then builds the archives and the shell / PowerShell / npm / Homebrew installers for macOS, Linux and Windows, and publishes `@raultov/media-transcriber-mcp` to npm and `media-transcriber-mcp.rb` to `raultov/homebrew-tap`. The workflow needs the `NPM_TOKEN` and `HOMEBREW_TAP_TOKEN` repository secrets. See `AGENTS.md` for the maintainer checklist.
