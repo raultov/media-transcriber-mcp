@@ -685,18 +685,53 @@ mod tests {
         assert_eq!(req.output_path, Some(out));
     }
 
+    /// The message `parse_request` rejects `json` with.
+    fn rejection(json: serde_json::Value) -> String {
+        parse_request(None, params_from(json))
+            .unwrap_err()
+            .0
+            .to_string()
+    }
+
     #[test]
     fn test_parse_request_rejects_bad_post_processing_arguments() {
-        let relative = params_from(json!({ "file_path": "a.mp4", "output_path": "talk.txt" }));
-        let err = parse_request(None, relative).unwrap_err();
-        assert!(err.0.to_string().contains("use an absolute path"));
+        assert_eq!(
+            rejection(json!({ "file_path": "a.mp4", "output_path": "talk.txt" })),
+            "Invalid output_path 'talk.txt': use an absolute path"
+        );
+        assert_eq!(
+            rejection(json!({ "file_path": "a.mp4", "output_path": "  " })),
+            "Invalid output_path: it must not be empty"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let no_file = dir.path().join("..");
+        let no_file = no_file.to_str().unwrap();
+        assert_eq!(
+            rejection(json!({ "file_path": "a.mp4", "output_path": no_file })),
+            format!("Invalid output_path '{no_file}': it must name a file")
+        );
 
-        let empty_key = params_from(json!({ "file_path": "a.mp4", "replacements": { "": "x" } }));
-        let err = parse_request(None, empty_key).unwrap_err();
-        assert!(err.0.to_string().contains("keys must not be empty"));
+        assert_eq!(
+            rejection(json!({ "file_path": "a.mp4", "replacements": { "": "x" } })),
+            "Invalid replacements: keys must not be empty"
+        );
+        assert_eq!(
+            rejection(json!({ "file_path": "a.mp4", "replacements": ["x"] })),
+            "Invalid arguments: invalid type: sequence, expected a map"
+        );
+    }
 
-        let not_strings = params_from(json!({ "file_path": "a.mp4", "replacements": ["x"] }));
-        assert!(parse_request(None, not_strings).is_err());
+    #[test]
+    fn test_parse_request_caps_replacements_at_200() {
+        let rules = |n: usize| -> serde_json::Map<String, serde_json::Value> {
+            (0..n).map(|i| (format!("k{i}"), json!("v"))).collect()
+        };
+        let at_cap = request_from(json!({ "file_path": "a.mp4", "replacements": rules(200) }));
+        assert!(!at_cap.replacements.is_empty());
+        assert_eq!(
+            rejection(json!({ "file_path": "a.mp4", "replacements": rules(201) })),
+            "Too many replacements (201): at most 200 are allowed"
+        );
     }
 
     #[test]
@@ -760,16 +795,18 @@ mod tests {
 
     #[test]
     fn test_parse_request_rejects_unknown_model() {
-        let params = params_from(json!({ "file_path": "a.mp4", "model": "huge" }));
-        let err = parse_request(None, params).unwrap_err();
-        assert!(err.0.to_string().contains("Unknown model 'huge'"));
+        assert_eq!(
+            rejection(json!({ "file_path": "a.mp4", "model": "huge" })),
+            "Unknown model 'huge'. Valid values: base, small, medium, large-v3-turbo-q5_0"
+        );
     }
 
     #[test]
     fn test_parse_request_rejects_invalid_language() {
-        let params = params_from(json!({ "file_path": "a.mp4", "language": "spanish" }));
-        let err = parse_request(None, params).unwrap_err();
-        assert!(err.0.to_string().contains("Invalid language code"));
+        assert_eq!(
+            rejection(json!({ "file_path": "a.mp4", "language": "spanish" })),
+            "Invalid language code 'spanish': use a 2-3 letter ISO-639 code or 'auto'"
+        );
     }
 
     #[test]
@@ -851,9 +888,55 @@ mod tests {
         let req =
             request_from(json!({ "file_path": "a.mp4", "output_format": "timestamped_text" }));
         assert_eq!(req.output_format, OutputFormat::TimestampedText);
-        let params = params_from(json!({ "file_path": "a.mp4", "output_format": "json" }));
-        let err = parse_request(None, params).unwrap_err();
-        assert!(err.0.to_string().contains("Invalid output_format 'json'"));
+        assert_eq!(
+            rejection(json!({ "file_path": "a.mp4", "output_format": "json" })),
+            "Invalid output_format 'json': use 'text', 'timestamped_text', 'srt' or 'text_speakers'"
+        );
+    }
+
+    #[test]
+    fn test_render_subtitle_file_serves_cues_unmerged() {
+        // Subtitle cues are served as they are: the fragment merging of the
+        // Whisper path never runs on them.
+        let dir = tempfile::tempdir().unwrap();
+        let srt = dir.path().join("subs.srt");
+        let content = "1\n00:00:01,000 --> 00:00:01,500\nuna\n\n\
+                       2\n00:00:01,500 --> 00:00:02,000\ncolisión\n\n";
+        std::fs::write(&srt, content).unwrap();
+
+        let mut req = request_from(json!({ "file_path": "x.mp4" }));
+        assert_eq!(render_subtitle_file(&req, &srt).unwrap(), "una colisión");
+        req.output_format = OutputFormat::TimestampedText;
+        assert_eq!(
+            render_subtitle_file(&req, &srt).unwrap(),
+            "[00:01] una\n[00:01] colisión"
+        );
+        req.output_format = OutputFormat::Srt;
+        assert_eq!(render_subtitle_file(&req, &srt).unwrap(), content);
+    }
+
+    #[test]
+    fn test_render_subtitle_file_range_and_replacements_keep_srt_timing() {
+        let dir = tempfile::tempdir().unwrap();
+        let srt = dir.path().join("subs.srt");
+        std::fs::write(
+            &srt,
+            "1\n00:00:01,000 --> 00:00:02,000\nUp 10\n\n\
+             2\n00:00:05,000 --> 00:00:07,000\n0 left 1\n\n\
+             3\n00:00:15,000 --> 00:00:16,000\nAfter\n\n",
+        )
+        .unwrap();
+        let req = request_from(json!({
+            "file_path": "x.mp4",
+            "output_format": "srt",
+            "start_timestamp": "00:00:04",
+            "duration_secs": 8,
+            "replacements": { "0": "zero", "1": "one" }
+        }));
+        assert_eq!(
+            render_subtitle_file(&req, &srt).unwrap(),
+            "1\n00:00:05,000 --> 00:00:07,000\nzero left one\n\n"
+        );
     }
 
     #[test]
@@ -993,10 +1076,10 @@ mod tests {
     async fn test_handle_transcribe_invalid_args() {
         let params = params_from(json!({ "wrong_key": "value" }));
         let result = handle_transcribe_media(&WhisperEngine::default(), params, None).await;
-        assert!(result.is_err());
-        if let Err(e) = result {
-            assert!(e.0.to_string().contains("Invalid arguments"));
-        }
+        assert_eq!(
+            result.unwrap_err().0.to_string(),
+            "Invalid arguments: missing field `file_path`"
+        );
     }
 
     #[tokio::test]

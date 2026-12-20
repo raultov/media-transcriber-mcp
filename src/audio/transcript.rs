@@ -283,6 +283,25 @@ mod tests {
     }
 
     #[test]
+    fn test_merge_fragments_keeps_repetitions_and_zero_length_segments() {
+        let segments = vec![
+            seg(0, 50, " no", 1),
+            seg(50, 50, " no", 1),
+            seg(50, 100, " no.", 1),
+            seg(100, 100, " Sí.", 1),
+            seg(100, 150, " Sí.", 1),
+        ];
+        assert_eq!(
+            merge_fragments(segments),
+            vec![
+                seg(0, 100, " no no no.", 1),
+                seg(100, 100, " Sí.", 1),
+                seg(100, 150, " Sí.", 1),
+            ]
+        );
+    }
+
+    #[test]
     fn test_merge_fragments_adds_a_space_between_glued_words() {
         let segments = vec![seg(0, 100, "hola", 1), seg(100, 200, "mundo", 1)];
         assert_eq!(

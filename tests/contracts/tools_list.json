@@ -1,0 +1,179 @@
+{
+  "tools": [
+    {
+      "description": "Transcribes media to text. PROTOCOL: 1. Start with 'output_format: text' (semantic only, most token-efficient). 2. If this is a TECHNICAL talk/tutorial with slides/code, INFORM the user and switch to 'timestamped_text' (one '[mm:ss] text' line per segment, about 30% smaller than 'srt') to map the text to screenshots; use 'srt' only when exact start/end times are needed. 3. 'text_speakers' only tells speakers apart when the server runs an English '*-tdrz' model through WHISPER_MODEL_PATH; with the bundled models every line is 'Speaker 1', so do not rely on it to identify WHO says what. 4. Use 'translate' task for non-English audio. QUALITY: pass 'language' when known (skips fragile per-call auto-detection) and 'initial_prompt' with the jargon/acronyms expected in the audio - Whisper has no way to guess 'WebMCP' or 'knot.kz' otherwise. If a proper noun still comes out wrong, call again with 'replacements' (e.g. {'Not.cafeta': 'knot.kz'}): literal, case-sensitive fixes applied to the transcript text. LONG MEDIA: pass 'output_path' (an absolute file path) for media longer than ~20 min; the full transcript is saved there and only a summary with the first lines is returned, so read the file in pieces instead of chunking. SOURCES: pass a local path, a YouTube URL/search query, a Vimeo URL, a Reddit URL, a Twitter/X URL, an Instagram URL, or a TikTok URL (use 'source: tiktok' etc. or let the server auto-detect from the URL). CHUNKING: chunking does NOT reduce total processing time, it only bounds output size. If 'output_path' is not an option, for long media (>20 min) use 'start_timestamp' (e.g. '00:20:00' or '1200') and 'duration_secs' (e.g. 1200 for 20 min); overlap consecutive windows by ~5 s and drop the duplicated sentences, otherwise words at the boundaries are lost. AUTHENTICATION: For sites like Instagram or private videos, pass 'browser_cookies' (e.g. 'chrome', 'firefox').",
+      "inputSchema": {
+        "properties": {
+          "browser_cookies": {
+            "description": "Optional: Extract cookies from a browser for authentication (e.g., 'chrome', 'firefox', 'safari', 'edge'). Required for Instagram, may be needed for TikTok.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_secs": {
+            "description": "Chunking: how many seconds to transcribe from start_timestamp. Omit to transcribe to the end.",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "file_path": {
+            "description": "Local path to the video/audio file, a YouTube URL/search query, a Vimeo URL, a Reddit URL, a Twitter/X URL, an Instagram URL, or a TikTok URL",
+            "type": "string"
+          },
+          "initial_prompt": {
+            "description": "Optional vocabulary hint: jargon, acronyms and proper nouns expected in the audio (e.g. 'WebMCP, knot.kz, chrome-debug'). Greatly improves technical terms.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "language": {
+            "description": "Optional spoken language ISO code (e.g. 'es', 'en'). Strongly recommended when known; defaults to 'auto', which is detected per call from the first seconds of audio.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "description": "Optional Whisper model: 'large-v3-turbo-q5_0' (default, best accuracy), 'medium', 'small' or 'base' (fastest, least accurate). Ignored when the server was started with WHISPER_MODEL_PATH.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "output_format": {
+            "description": "Format of the output: 'text' (pure semantics, default), 'timestamped_text' (one line per segment, prefixed with its mm:ss start time), 'srt' (subtitles with start and end times), or 'text_speakers' (speaker turns; needs an English '*-tdrz' model loaded through WHISPER_MODEL_PATH)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "output_path": {
+            "description": "Optional absolute file path. The full transcript, in the requested format, is written there (parent directories are created, an existing file is replaced) and the result only has the path, its size and the first lines. Recommended for media longer than ~20 min.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "replacements": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional fixes for words Whisper keeps getting wrong, as an object {\"wrong\": \"right\"} (e.g. {\"Not.cafeta\": \"knot.kz\", \"Raúl Togar\": \"Raúl Tovar\"}). Literal and case-sensitive; the longest match wins. Applied to the text only, never to timestamps. A phrase split across two segments is not matched.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "Optional source hint: 'youtube', 'vimeo', 'reddit', 'twitter', 'instagram', or 'tiktok'. Auto-detected from the URL when omitted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "start_timestamp": {
+            "description": "Chunking: start offset for partial transcription (e.g. \"00:20:00\" or \"1200\"). Omit to start from the beginning.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "description": "Task to perform: 'transcribe' (default) or 'translate' (directly to English)",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vad": {
+            "description": "Optional: run Voice Activity Detection to skip silence and reduce hallucinations. Defaults to true.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "type": "object"
+      },
+      "name": "transcribe_media"
+    },
+    {
+      "description": "Captures a high-quality screenshot from a video at a specific timestamp. USE CASE: Once you have the 'srt' transcription and identified a key moment (like a specific slide, diagram, or code block), use this tool to 'see' the detail. It is the final step for deep technical verification. Supports local files, YouTube URLs/queries, Vimeo URLs, Reddit URLs, Twitter/X URLs, Instagram URLs, and TikTok URLs. AUTHENTICATION: For sites like Instagram or private videos, pass 'browser_cookies' (e.g., 'chrome', 'firefox').",
+      "inputSchema": {
+        "properties": {
+          "browser_cookies": {
+            "description": "Optional: Extract cookies from a browser for authentication (e.g., 'chrome', 'firefox', 'safari', 'edge'). Required for Instagram, may be needed for TikTok.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "Optional source hint: 'youtube', 'vimeo', 'reddit', 'twitter', 'instagram', or 'tiktok'. Auto-detected from the URL when omitted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timestamp": {
+            "description": "Timestamp to capture the screenshot at, e.g., \"00:01:23\" or \"123\" (seconds)",
+            "type": "string"
+          },
+          "video_path": {
+            "description": "Local path to the video file, a YouTube URL/search query, a Vimeo URL, a Reddit URL, a Twitter/X URL, an Instagram URL, or a TikTok URL",
+            "type": "string"
+          }
+        },
+        "required": [
+          "video_path",
+          "timestamp"
+        ],
+        "type": "object"
+      },
+      "name": "capture_screenshot"
+    },
+    {
+      "description": "Extracts multiple keyframes automatically based on visual scene changes. USE CASE: For technical talks, tutorials, or guides, use this IMMEDIATELY alongside 'transcribe_media' (text) to get a visual storyboard. This helps you understand the context of slides or demos without reading the whole video. Supports local files, YouTube URLs/queries, Vimeo URLs, Reddit URLs, Twitter/X URLs, Instagram URLs, and TikTok URLs. AUTHENTICATION: For sites like Instagram or private videos, pass 'browser_cookies' (e.g., 'chrome', 'firefox').",
+      "inputSchema": {
+        "properties": {
+          "browser_cookies": {
+            "description": "Optional: Extract cookies from a browser for authentication (e.g., 'chrome', 'firefox', 'safari', 'edge'). Required for Instagram, may be needed for TikTok.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_frames": {
+            "description": "Optional: Maximum number of frames to extract (default is 10)",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "Optional source hint: 'youtube', 'vimeo', 'reddit', 'twitter', 'instagram', or 'tiktok'. Auto-detected from the URL when omitted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "video_path": {
+            "description": "Local path to the video file, a YouTube URL/search query, a Vimeo URL, a Reddit URL, a Twitter/X URL, an Instagram URL, or a TikTok URL",
+            "type": "string"
+          }
+        },
+        "required": [
+          "video_path"
+        ],
+        "type": "object"
+      },
+      "name": "sample_video_scenes"
+    }
+  ]
+}

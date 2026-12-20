@@ -465,4 +465,66 @@ mod tests {
         let t = default_threads();
         assert!((1..=MAX_THREADS).contains(&t), "threads out of range: {t}");
     }
+
+    fn options<'a>(replacements: &'a Replacements, vad: Option<&'a Path>) -> TranscribeOptions<'a> {
+        TranscribeOptions {
+            task: "transcribe",
+            output_format: OutputFormat::Text,
+            language: "auto",
+            initial_prompt: None,
+            replacements,
+            beam_size: 5,
+            threads: 1,
+            vad_model_path: vad,
+            start_offset_secs: 0,
+            progress_sender: None,
+        }
+    }
+
+    #[test]
+    fn test_speech_samples_without_vad_keeps_the_audio_as_is() {
+        let replacements = Replacements::default();
+        let samples = vec![0.25_f32; 1_600];
+        let speech = speech_samples(samples.clone(), &options(&replacements, None));
+        assert_eq!(speech.samples, samples);
+        assert!(speech.timeline.is_identity());
+    }
+
+    #[test]
+    fn test_speech_samples_vad_failure_decodes_everything_without_context() {
+        // A VAD model path alone does not mean the audio was cut: a failed
+        // VAD falls back to the whole audio, and then the decoder must not
+        // carry the previous text as context.
+        let replacements = Replacements::default();
+        let samples = vec![0.25_f32; 16_000];
+        let missing = Path::new("non_existent_vad.bin");
+        let speech = speech_samples(samples.clone(), &options(&replacements, Some(missing)));
+        assert_eq!(speech.samples, samples);
+        assert!(speech.timeline.is_identity());
+        assert!(!conditions_on_previous_text(
+            !speech.timeline.is_identity(),
+            false
+        ));
+    }
+
+    #[test]
+    fn test_replacements_match_across_merged_fragments() {
+        // Fragments are merged before the replacements run, so a rule matches
+        // a name that Whisper split across two segments.
+        let map = replacements::ReplacementMap(
+            [("Raúl Togar".to_string(), "Raúl Tovar".to_string())].into(),
+        );
+        let rules = Replacements::new(&map).unwrap();
+        let fragment = |t0, t1, text: &str| Segment {
+            t0,
+            t1,
+            text: text.to_string(),
+            speaker: 1,
+        };
+        let fragments = vec![fragment(0, 50, " Soy Raúl"), fragment(50, 120, " Togar.")];
+        let per_fragment: Vec<String> = fragments.iter().map(|s| rules.apply(&s.text)).collect();
+        assert_eq!(per_fragment, [" Soy Raúl", " Togar."]);
+        let merged = transcript::merge_fragments(fragments);
+        assert_eq!(rules.apply(&merged[0].text), " Soy Raúl Tovar.");
+    }
 }

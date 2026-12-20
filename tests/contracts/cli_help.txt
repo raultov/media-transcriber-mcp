@@ -1,0 +1,17 @@
+MCP server for transcribing video and audio files using Whisper
+
+Usage: media-transcriber-mcp [OPTIONS]
+
+Options:
+  -m, --model-path <MODEL_PATH>
+          Path to the Whisper model (GGML format). Optional [env: WHISPER_MODEL_PATH=]
+      --no-gpu
+          Decode on the CPU even when the binary was built with a GPU backend [env: WHISPER_NO_GPU=]
+      --gpu-device <GPU_DEVICE>
+          GPU device index, for machines with more than one GPU [env: WHISPER_GPU_DEVICE=] [default: 0]
+      --model-idle-timeout <MODEL_IDLE_TIMEOUT>
+          Seconds without calls after which the loaded model is freed from memory (RAM or VRAM). The next call loads it again. 0 keeps it loaded [env: WHISPER_MODEL_IDLE_TIMEOUT=] [default: 600]
+  -h, --help
+          Print help
+  -V, --version
+          Print version
