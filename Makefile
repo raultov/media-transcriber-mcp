@@ -1,4 +1,4 @@
-.PHONY: all fmt fmt-check clippy test test-lib doc dupes dupes-cleanup publish-check version-check check check-all e2e build install help
+.PHONY: all fmt fmt-check clippy test test-lib doc dupes dupes-cleanup publish-check version-check check check-all e2e build install lock help
 
 # Single-crate repository: the quality gates operate on the repository root.
 MANIFEST  := --manifest-path Cargo.toml
@@ -74,6 +74,19 @@ dupes-cleanup:
 # packaging and version sync). Stops at the first red one.
 check: fmt-check clippy test doc dupes publish-check version-check
 
+# Inside the media-transcriber/ development workspace, cargo uses the
+# workspace's Cargo.lock and never updates this one. This re-resolves it in a
+# copy outside any workspace, keeping every version that still fits, so CI's
+# `--locked` builds match. Run it before committing a dependency change.
+lock:
+	@tmp=$$(mktemp -d); \
+	git ls-files --cached --others --exclude-standard \
+	  | while IFS= read -r f; do if [ -e "$$f" ]; then printf '%s\n' "$$f"; fi; done \
+	  | tar -cf - -T - | tar -xf - -C "$$tmp" \
+	  && (cd "$$tmp" && cargo update --workspace --quiet) \
+	  && cp "$$tmp/Cargo.lock" Cargo.lock; \
+	status=$$?; rm -rf "$$tmp"; exit $$status
+
 # Build release binaries
 build:
 	cargo build $(MANIFEST) --release $(FEAT)
@@ -122,3 +135,4 @@ help:
 	@echo "  make build         - Build the release binary"
 	@echo "  make install       - Build and copy the release binary to ~/.cargo/bin"
 	@echo "  make e2e           - Run the E2E suites (tests/run_all_e2e.sh)"
+	@echo "  make lock          - Refresh Cargo.lock outside the media-transcriber/ workspace"

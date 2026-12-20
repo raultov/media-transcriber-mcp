@@ -2,16 +2,14 @@
 //! mono 16-bit WAV with ffmpeg before decoding.
 
 use anyhow::{Context, Result};
+use media_transcriber_core::i16_to_f32;
 
 /// Loads a 16-bit WAV file as the float samples whisper.rs expects
 /// (`-1.0..1.0`).
 pub fn read_wav_samples(wav_path: &str) -> Result<Vec<f32>> {
     let mut reader = hound::WavReader::open(wav_path)
         .with_context(|| format!("Failed to open WAV file {wav_path}"))?;
-    let samples: Result<Vec<f32>, _> = reader
-        .samples::<i16>()
-        .map(|s| s.map(|v| f32::from(v) / 32768.0))
-        .collect();
+    let samples: Result<Vec<f32>, _> = reader.samples::<i16>().map(|s| s.map(i16_to_f32)).collect();
     samples.with_context(|| format!("Failed to read samples from {wav_path}"))
 }
 

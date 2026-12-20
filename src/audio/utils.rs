@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::process::{Command, Stdio};
 use tempfile::Builder;
 
-use super::replacements::Replacements;
+use media_transcriber_core::Replacements;
 
 pub fn convert_to_wav(
     input_path: &str,

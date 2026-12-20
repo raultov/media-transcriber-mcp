@@ -89,20 +89,16 @@ CHANGELOG.md          release notes (Keep a Changelog)
 src/
   main.rs             CLI + MCP server wiring (stdio)
   audio/
-    mod.rs            DecodeOptions, transcribe_pcm (VAD, decoding, segment
-                      post-processing) and the transcribe_audio WAV facade
-    backend.rs        compute backend selection (GPU / CPU fallback)
-    cache.rs          loaded-model cache and idle eviction
-    replacements.rs   validated literal fixes applied to transcript text
-    segment.rs        Segment model, fragment merging, plain text
+    mod.rs            transcribe_wav: WAV file -> media-transcriber-core
+                      engine, and the model/VAD log lines
     transcript.rs     output formats rendered from segments, SRT parsing
-    vad.rs            Silero VAD before decoding, timestamp mapping back
     wav.rs            16-bit WAV reading for the ffmpeg pipeline
     whisper.rs        WhisperModel, model/VAD download and cache
     utils.rs          ffmpeg WAV conversion, SRT helpers
   sources/            yt-dlp downloaders + subtitle fetchers per platform
   screenshot/         capture_screenshot, sample_video_scenes
   transcriber/        transcribe_media tool and pipeline
+    evictor.rs        tokio task that frees the idle model
     output.rs         `output_path`: atomic write and summary
     replacement_map.rs  `replacements` tool argument (serde + JSON schema)
 tests/
@@ -115,6 +111,27 @@ vendor/
   whisper-rs-sys/     patched copy (Vulkan loader opened at run time), wired in
                       through [patch.crates-io]; see vendor/README.md
 ```
+
+## The engine lives in `media-transcriber-core`
+
+Whisper decoding, Silero VAD, the model cache, GPU selection, segments and
+replacements are the [`media-transcriber-core`](https://github.com/raultov/media-transcriber-core)
+crate, a separate repository. This one keeps everything the MCP needs and
+the engine does not: the protocol, ffmpeg, remote sources, model downloads,
+output formats, the idle-eviction timer and the progress heartbeat.
+
+The dependency is a plain crates.io version, so this repository builds on
+its own and CI tests the published core. For local work, the parent
+directory `media-transcriber/` is a Cargo workspace (not a repository) that
+patches it to the `media-transcriber-core` checkout next to this one, and
+repeats the `[patch]`, `[profile.dist]` and `.cargo/config.toml` settings
+of this repository, which cargo ignores in a workspace member. Consequences:
+
+- A change that needs a new core goes in two steps: release the core, then
+  update this repository.
+- In the workspace, cargo uses the workspace's `Cargo.lock`. After changing
+  dependencies, run `make lock` to refresh this repository's own before
+  committing; CI builds with `--locked`.
 
 `vendor/` is third-party code: do not refactor or reformat it. Only change it
 to carry a documented patch, and keep `vendor/README.md` in sync.

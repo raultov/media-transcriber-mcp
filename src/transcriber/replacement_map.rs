@@ -1,9 +1,7 @@
 //! The `replacements` tool argument, before it is validated into rules.
 
-use anyhow::Result;
+use media_transcriber_core::{Error, Replacements};
 use std::collections::BTreeMap;
-
-use crate::audio::replacements::Replacements;
 
 /// The `replacements` tool argument: `{ "<wrong>": "<right>", ... }`.
 ///
@@ -26,7 +24,7 @@ impl ReplacementMap {
     }
 
     /// Validates the map into rules ready to apply.
-    pub fn compile(&self) -> Result<Replacements> {
+    pub fn compile(&self) -> Result<Replacements, Error> {
         Replacements::new(&self.0)
     }
 }

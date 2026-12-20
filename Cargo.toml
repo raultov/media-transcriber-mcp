@@ -37,14 +37,17 @@ allow_attributes_without_reason = "warn"
 # GPU toolchain. Each feature selects a whisper.cpp GPU backend; they need the
 # matching SDK at build time (see README > GPU acceleration).
 default = []
-cuda = ["whisper-rs/cuda"]
-vulkan = ["whisper-rs/vulkan"]
-metal = ["whisper-rs/metal"]
+cuda = ["media-transcriber-core/cuda"]
+vulkan = ["media-transcriber-core/vulkan"]
+metal = ["media-transcriber-core/metal"]
 
 [dependencies]
+# Whisper, VAD and the model cache. Always from crates.io, so this repository
+# builds on its own; a checkout next to it is used instead when both sit in
+# the media-transcriber/ development workspace (see AGENTS.md).
+media-transcriber-core = "0.1.0"
 rust-mcp-sdk = { version = "1.1.1", default-features = false, features = ["server", "macros", "stdio"] }
 tokio = { version = "1.37.0", features = ["full"] }
-whisper-rs = "0.16"
 anyhow = "1.0.86"
 serde_json = "1.0.117"
 serde = { version = "1.0", features = ["derive"] }

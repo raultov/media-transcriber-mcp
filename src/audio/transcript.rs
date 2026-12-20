@@ -6,7 +6,7 @@
 
 use anyhow::Result;
 
-use super::segment::{Segment, plain_text};
+use media_transcriber_core::{Segment, plain_text};
 
 /// Timestamp ticks (10 ms each) in one hour.
 const TICKS_PER_HOUR: i64 = 360_000;
@@ -180,6 +180,37 @@ mod tests {
             seg(150, 250, " Hello world.", 1),
             seg(6_520, 7_000, " Second line", 2),
         ]
+    }
+
+    #[test]
+    fn test_every_format_renders_offset_segments_with_turns() {
+        let segments = [
+            seg(91_000, 91_120, " Soy Raúl Tovar.", 1),
+            seg(91_120, 91_120, " Sí.", 2),
+            seg(96_000, 96_090, " Sí.", 2),
+            seg(96_090, 96_240, " el componente de React", 2),
+        ];
+        let render = |format| render(format, &segments);
+        assert_eq!(
+            render(OutputFormat::Text),
+            "Soy Raúl Tovar.  Sí.  Sí.  el componente de React"
+        );
+        assert_eq!(
+            render(OutputFormat::TextSpeakers),
+            "[Speaker 1] Soy Raúl Tovar. [Speaker 2] Sí. [Speaker 2] Sí. \
+             [Speaker 2] el componente de React"
+        );
+        assert_eq!(
+            render(OutputFormat::Srt),
+            "1\n00:15:10,000 --> 00:15:11,200\nSoy Raúl Tovar.\n\n\
+             2\n00:15:11,200 --> 00:15:11,200\nSí.\n\n\
+             3\n00:16:00,000 --> 00:16:00,900\nSí.\n\n\
+             4\n00:16:00,900 --> 00:16:02,400\nel componente de React"
+        );
+        assert_eq!(
+            render(OutputFormat::TimestampedText),
+            "[15:10] Soy Raúl Tovar.\n[15:11] Sí.\n[16:00] Sí.\n[16:00] el componente de React"
+        );
     }
 
     #[test]

@@ -14,13 +14,12 @@ use rust_mcp_sdk::{
 };
 use std::path::PathBuf;
 
-use crate::audio::backend::GpuSettings;
-use crate::audio::cache::{
-    DEFAULT_IDLE_TIMEOUT, ModelCache, idle_timeout_from_secs, spawn_idle_evictor,
-};
+use media_transcriber_core::{DEFAULT_IDLE_TIMEOUT, EngineConfig, idle_timeout_from_secs};
+
 use crate::screenshot::{
     CaptureScreenshotTool, SampleVideoScenesTool, handle_capture_screenshot, handle_sample_scenes,
 };
+use crate::transcriber::evictor::{self, spawn_idle_evictor};
 use crate::transcriber::{
     PROGRESS_HEARTBEAT_INTERVAL, ProgressGuard, ProgressSink, TranscribeTool, WhisperEngine,
     handle_transcribe_media,
@@ -62,12 +61,14 @@ fn env_flag_parser() -> clap::builder::BoolishValueParser {
 
 impl Args {
     fn engine(&self) -> WhisperEngine {
-        let idle_timeout = idle_timeout_from_secs(self.model_idle_timeout);
-        WhisperEngine {
-            model_path: self.model_path.clone(),
-            gpu: GpuSettings::from_flags(self.no_gpu, self.gpu_device),
-            models: std::sync::Arc::new(std::sync::Mutex::new(ModelCache::new(idle_timeout))),
-        }
+        WhisperEngine::new(
+            self.model_path.clone(),
+            EngineConfig {
+                no_gpu: self.no_gpu,
+                gpu_device: self.gpu_device,
+                idle_timeout: idle_timeout_from_secs(self.model_idle_timeout),
+            },
+        )
     }
 }
 
@@ -151,9 +152,12 @@ async fn main() -> SdkResult<()> {
     // Initialize without stopping the server if arguments are missing
     let args = Args::parse();
     let engine = args.engine();
-    eprintln!("Whisper backend: {}", engine.gpu.describe());
+    eprintln!(
+        "Whisper backend: {}",
+        evictor::lock(&engine.engine).gpu().describe()
+    );
     // Runs for the life of the server; dropping the handle detaches it.
-    let _idle_evictor = spawn_idle_evictor(std::sync::Arc::clone(&engine.models));
+    let _idle_evictor = spawn_idle_evictor(std::sync::Arc::clone(&engine.engine));
 
     let server_details = InitializeResult {
         server_info: Implementation {
@@ -192,7 +196,11 @@ async fn main() -> SdkResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::backend::{Backend, Reason};
+    use media_transcriber_core::{Backend, GpuSettings, Reason};
+
+    fn gpu(args: &Args) -> GpuSettings {
+        evictor::lock(&args.engine().engine).gpu()
+    }
 
     #[test]
     fn test_args_default_to_device_zero() {
@@ -201,7 +209,7 @@ mod tests {
         assert_eq!(args.gpu_device, 0);
         // Whether a GPU build finds a device depends on the host, so only
         // the build-time half is asserted: a CPU build never uses the GPU.
-        let gpu = args.engine().gpu;
+        let gpu = gpu(&args);
         assert!(!gpu.uses_gpu() || Backend::compiled().is_gpu());
     }
 
@@ -209,7 +217,7 @@ mod tests {
     fn test_args_no_gpu_forces_cpu() {
         let args = Args::try_parse_from(["media-transcriber-mcp", "--no-gpu"]).unwrap();
         assert!(args.no_gpu);
-        let gpu = args.engine().gpu;
+        let gpu = gpu(&args);
         assert!(!gpu.uses_gpu());
         let expected = if Backend::compiled().is_gpu() {
             Reason::Disabled
@@ -237,16 +245,16 @@ mod tests {
     fn test_args_model_idle_timeout() {
         let default = Args::try_parse_from(["media-transcriber-mcp"]).unwrap();
         assert_eq!(default.model_idle_timeout, DEFAULT_IDLE_TIMEOUT.as_secs());
-        let models = default.engine().models;
+        let engine = default.engine().engine;
         assert_eq!(
-            audio::cache::lock(&models).idle_timeout(),
+            evictor::lock(&engine).idle_timeout(),
             Some(DEFAULT_IDLE_TIMEOUT)
         );
 
         let never =
             Args::try_parse_from(["media-transcriber-mcp", "--model-idle-timeout", "0"]).unwrap();
-        let models = never.engine().models;
-        assert_eq!(audio::cache::lock(&models).idle_timeout(), None);
+        let engine = never.engine().engine;
+        assert_eq!(evictor::lock(&engine).idle_timeout(), None);
     }
 
     #[test]
