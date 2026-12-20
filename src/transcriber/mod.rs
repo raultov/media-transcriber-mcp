@@ -5,19 +5,20 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 mod output;
+mod replacement_map;
 
-use crate::audio::TranscribeOptions;
 use crate::audio::backend::GpuSettings;
 use crate::audio::cache::{self, SharedModelCache};
-use crate::audio::replacements::{ReplacementMap, Replacements};
+use crate::audio::replacements::Replacements;
 use crate::audio::transcript::{self, OutputFormat};
-use crate::audio::utils::{clean_srt, convert_to_wav};
+use crate::audio::utils::{clean_srt, convert_to_wav, replace_in_srt_text};
 use crate::audio::whisper::{
     DEFAULT_MODEL, WhisperModel, default_cache_dir, get_or_download_model,
     get_or_download_vad_model,
 };
 use crate::audio::{
-    cached_context, default_threads, normalize_language, sanitize_prompt, transcribe_audio,
+    DecodeOptions, ProgressCallback, Task, cached_context, default_threads, normalize_language,
+    sanitize_prompt, transcribe_audio,
 };
 use crate::sources::instagram::{
     download_instagram_audio, download_instagram_subtitles, is_instagram_url,
@@ -30,6 +31,7 @@ use crate::sources::youtube::{
     download_youtube_audio, download_youtube_subtitles, filter_srt_by_range, is_youtube_query,
 };
 use crate::sources::ytdlp::parse_timestamp_to_secs;
+use replacement_map::ReplacementMap;
 
 #[macros::mcp_tool(
     name = "transcribe_media",
@@ -156,7 +158,10 @@ fn parse_request(
         .map_err(|e| CallToolError::from_message(e.to_string()))?;
     let initial_prompt = args.initial_prompt.as_deref().and_then(sanitize_prompt);
     let source = MediaSource::detect(&args.file_path, args.source.as_deref());
-    let replacements = Replacements::new(&args.replacements.unwrap_or_default())
+    let replacements = args
+        .replacements
+        .unwrap_or_default()
+        .compile()
         .map_err(|e| CallToolError::from_message(e.to_string()))?;
     let output_path = args
         .output_path
@@ -232,9 +237,10 @@ fn render_subtitle_file(req: &TranscribeRequest, srt_path: &Path) -> Option<Stri
     };
 
     let start_secs = req.start_ts.as_deref().map(parse_timestamp_to_secs);
-    let content =
-        req.replacements
-            .apply_to_srt(&filter_srt_by_range(&raw_content, start_secs, req.duration));
+    let content = replace_in_srt_text(
+        &req.replacements,
+        &filter_srt_by_range(&raw_content, start_secs, req.duration),
+    );
 
     let rendered = match req.output_format {
         OutputFormat::Text => clean_srt(&content),
@@ -335,9 +341,10 @@ impl ProgressGuard {
         Self { tx, handle }
     }
 
-    /// Returns a clone of the progress sender for [`TranscribeOptions`].
-    pub fn sender(&self) -> watch::Sender<i32> {
-        self.tx.clone()
+    /// Decoder progress callback feeding this guard's notifications.
+    pub fn callback(&self) -> ProgressCallback {
+        let tx = self.tx.clone();
+        Arc::new(move |pct| report_progress(&tx, i32::from(pct)))
     }
 }
 
@@ -347,6 +354,17 @@ impl Drop for ProgressGuard {
             handle.abort();
         }
     }
+}
+
+/// Forwards a progress percentage into `tx` when it changes, so the
+/// heartbeat loop only wakes up for new values.
+fn report_progress(tx: &watch::Sender<i32>, pct: i32) {
+    let clamped = pct.clamp(0, 100);
+    tx.send_if_modified(|current| {
+        let changed = *current != clamped;
+        *current = clamped;
+        changed
+    });
 }
 
 async fn run_progress_loop(
@@ -386,7 +404,7 @@ async fn transcribe_with_whisper(
     engine: &WhisperEngine,
     req: &TranscribeRequest,
     media_path: &str,
-    progress_sender: Option<watch::Sender<i32>>,
+    progress: Option<ProgressCallback>,
 ) -> std::result::Result<String, CallToolError> {
     // Local files are chunked by ffmpeg; remote ones were trimmed on download.
     let (ffmpeg_start, ffmpeg_duration) = match req.source {
@@ -408,43 +426,18 @@ async fn transcribe_with_whisper(
     )
     .map_err(|e| CallToolError::from_message(e.to_string()))?;
 
-    let vad_model = resolve_vad_model(req);
-    let start_offset_secs = req.start_ts.as_deref().map_or(0, parse_timestamp_to_secs);
-
-    // Owned copies travel into the blocking closure; `TranscribeOptions` is
-    // rebuilt there from them so the closure is `'static`.
-    let task = req.task.clone();
+    let opts = decode_options(req, resolve_vad_model(req), progress);
     let output_format = req.output_format;
-    let language = req.language.clone();
-    let initial_prompt = req.initial_prompt.clone();
-    let replacements = req.replacements.clone();
     let gpu = engine.gpu;
     let models = Arc::clone(&engine.models);
-    // Not capped on the GPU: it made no measurable difference there, and
-    // whisper.cpp may silently decode on the CPU (no device found), where a
-    // cap made a 30 s clip ~3x slower.
-    let threads = default_threads();
-    let beam_size = 5;
 
     let handle = tokio::task::spawn_blocking(move || {
-        let opts = TranscribeOptions {
-            task: &task,
-            output_format,
-            language: &language,
-            initial_prompt: initial_prompt.as_deref(),
-            replacements: &replacements,
-            beam_size,
-            threads,
-            vad_model_path: vad_model.as_deref(),
-            start_offset_secs,
-            progress_sender,
-        };
         let wav_path = wav_file
             .path()
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("Temporary WAV path is not valid UTF-8"))?;
         let ctx = cached_context(&models, &resolved_model, gpu)?;
-        let text = transcribe_audio(wav_path, &ctx, &opts);
+        let text = transcribe_audio(wav_path, &ctx, &opts, output_format);
         cache::lock(&models).release(ctx, Instant::now());
         text
     });
@@ -457,6 +450,39 @@ async fn transcribe_with_whisper(
         Err(e) => Err(CallToolError::from_message(format!(
             "Transcription task failed: {e}"
         ))),
+    }
+}
+
+/// Beam width of every decode. Changing it changes the transcripts.
+const BEAM_SIZE: i32 = 5;
+
+/// The decoder settings for `req`.
+///
+/// The output format matters here, not only when rendering: `text_speakers`
+/// switches speaker-turn detection on in the decoder itself.
+fn decode_options(
+    req: &TranscribeRequest,
+    vad_model_path: Option<PathBuf>,
+    progress: Option<ProgressCallback>,
+) -> DecodeOptions {
+    DecodeOptions {
+        task: if req.task == "translate" {
+            Task::Translate
+        } else {
+            Task::Transcribe
+        },
+        language: req.language.clone(),
+        initial_prompt: req.initial_prompt.clone(),
+        beam_size: BEAM_SIZE,
+        // Not capped on the GPU: it made no measurable difference there, and
+        // whisper.cpp may silently decode on the CPU (no device found), where
+        // a cap made a 30 s clip ~3x slower.
+        threads: default_threads(),
+        speaker_turns: req.output_format.needs_speaker_turns(),
+        start_offset_secs: req.start_ts.as_deref().map_or(0, parse_timestamp_to_secs),
+        replacements: req.replacements.clone(),
+        vad_model_path,
+        progress,
     }
 }
 
@@ -501,7 +527,7 @@ pub async fn handle_transcribe_media(
         Some(text) => text,
         None => {
             let media_path = resolve_media_path(&req)?;
-            transcribe_with_whisper(engine, &req, &media_path, Some(guard.sender())).await?
+            transcribe_with_whisper(engine, &req, &media_path, Some(guard.callback())).await?
         }
     };
     deliver(&req, &text)
@@ -964,6 +990,66 @@ mod tests {
     }
 
     #[test]
+    fn test_report_progress_clamps_and_updates_watch() {
+        let (tx, rx) = tokio::sync::watch::channel(0_i32);
+        report_progress(&tx, 42);
+        assert_eq!(*rx.borrow(), 42);
+        report_progress(&tx, 150);
+        assert_eq!(*rx.borrow(), 100);
+        report_progress(&tx, -10);
+        assert_eq!(*rx.borrow(), 0);
+    }
+
+    #[test]
+    fn test_decode_options_detect_speaker_turns_only_for_text_speakers() {
+        for (format, turns) in [
+            ("text", false),
+            ("srt", false),
+            ("timestamped_text", false),
+            ("text_speakers", true),
+        ] {
+            let req = request_from(json!({ "file_path": "a.mp4", "output_format": format }));
+            assert_eq!(
+                decode_options(&req, None, None).speaker_turns,
+                turns,
+                "{format}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_decode_options_keep_the_quality_settings() {
+        let req = request_from(json!({
+            "file_path": "a.mp4",
+            "language": "ES",
+            "initial_prompt": " WebMCP\0 ",
+            "start_timestamp": "00:15:00",
+            "replacements": { "Not.cafeta": "knot.kz" }
+        }));
+        let vad = PathBuf::from("/models/vad.bin");
+        let opts = decode_options(&req, Some(vad.clone()), None);
+        assert_eq!(opts.task, Task::Transcribe);
+        assert_eq!(opts.language, "es");
+        assert_eq!(opts.initial_prompt.as_deref(), Some("WebMCP"));
+        assert_eq!(opts.beam_size, 5);
+        assert_eq!(opts.threads, default_threads());
+        assert_eq!(opts.start_offset_secs, 900);
+        assert_eq!(opts.replacements.apply("Not.cafeta"), "knot.kz");
+        assert_eq!(opts.vad_model_path, Some(vad));
+    }
+
+    #[test]
+    fn test_decode_options_translate_only_for_the_exact_task_name() {
+        let task = |name: &str| {
+            let req = request_from(json!({ "file_path": "a.mp4", "task": name }));
+            decode_options(&req, None, None).task
+        };
+        assert_eq!(task("translate"), Task::Translate);
+        assert_eq!(task("transcribe"), Task::Transcribe);
+        assert_eq!(task("Translate"), Task::Transcribe);
+    }
+
+    #[test]
     fn test_resolve_vad_model_disabled() {
         let req = request_from(json!({ "file_path": "a.mp4", "vad": false }));
         assert!(resolve_vad_model(&req).is_none());
@@ -1135,7 +1221,7 @@ mod tests {
         );
 
         tokio::time::sleep(Duration::from_millis(10)).await;
-        crate::audio::report_progress(&guard.sender(), 65);
+        guard.callback()(65);
         tokio::time::sleep(Duration::from_millis(30)).await;
         drop(guard);
 
