@@ -5,32 +5,10 @@
 //! after decoding, deterministically.
 
 use anyhow::Result;
-use std::collections::BTreeMap;
 
 /// Upper bound on the number of rules in one call. Matching is a linear scan
 /// per position, so this keeps a hostile map from making rendering slow.
 pub const MAX_REPLACEMENTS: usize = 200;
-
-/// The `replacements` tool argument: `{ "<wrong>": "<right>", ... }`.
-///
-/// A newtype rather than a bare map because the tool-schema derive only
-/// understands plain types; it calls [`Self::json_schema`] for this one.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(transparent)]
-pub struct ReplacementMap(pub BTreeMap<String, String>);
-
-impl ReplacementMap {
-    /// JSON schema of the argument: an object whose values are strings.
-    pub fn json_schema() -> serde_json::Map<String, serde_json::Value> {
-        let mut map = serde_json::Map::new();
-        map.insert("type".to_string(), "object".into());
-        map.insert(
-            "additionalProperties".to_string(),
-            serde_json::json!({ "type": "string" }),
-        );
-        map
-    }
-}
 
 /// Validated rules, ready to apply.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -40,25 +18,32 @@ pub struct Replacements {
 }
 
 impl Replacements {
-    /// Validates `map`: NUL bytes are stripped, empty keys and maps larger
-    /// than [`MAX_REPLACEMENTS`] are rejected.
-    pub fn new(map: &ReplacementMap) -> Result<Self> {
-        if map.0.len() > MAX_REPLACEMENTS {
+    /// Validates `(from, to)` rules: NUL bytes are stripped, empty keys and
+    /// more than [`MAX_REPLACEMENTS`] rules are rejected.
+    pub fn new<I, K, V>(rules: I) -> Result<Self>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        I::IntoIter: ExactSizeIterator,
+        K: AsRef<str>,
+        V: AsRef<str>,
+    {
+        let rules = rules.into_iter();
+        if rules.len() > MAX_REPLACEMENTS {
             anyhow::bail!(
                 "Too many replacements ({}): at most {MAX_REPLACEMENTS} are allowed",
-                map.0.len()
+                rules.len()
             );
         }
-        let mut rules = Vec::with_capacity(map.0.len());
-        for (from, to) in &map.0 {
-            let from = strip_nul(from);
+        let mut validated = Vec::with_capacity(rules.len());
+        for (from, to) in rules {
+            let from = strip_nul(from.as_ref());
             if from.is_empty() {
                 anyhow::bail!("Invalid replacements: keys must not be empty");
             }
-            rules.push((from, strip_nul(to)));
+            validated.push((from, strip_nul(to.as_ref())));
         }
-        rules.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
-        Ok(Self { rules })
+        validated.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(&b.0)));
+        Ok(Self { rules: validated })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -92,28 +77,6 @@ impl Replacements {
         }
         out
     }
-
-    /// Applies the rules to the text lines of SRT content only. Indices,
-    /// timing lines and blank lines are kept byte for byte, so a numeric key
-    /// cannot corrupt `00:12:40,290`.
-    pub fn apply_to_srt(&self, srt: &str) -> String {
-        if self.is_empty() {
-            return srt.to_string();
-        }
-        let mut in_text = false;
-        srt.split_inclusive('\n')
-            .map(|line| {
-                if line.trim().is_empty() {
-                    in_text = false;
-                } else if line.contains("-->") {
-                    in_text = true;
-                } else if in_text {
-                    return self.apply(line);
-                }
-                line.to_string()
-            })
-            .collect()
-    }
 }
 
 fn strip_nul(s: &str) -> String {
@@ -125,11 +88,7 @@ mod tests {
     use super::*;
 
     fn rules(pairs: &[(&str, &str)]) -> Replacements {
-        let map = pairs
-            .iter()
-            .map(|(a, b)| (a.to_string(), b.to_string()))
-            .collect();
-        Replacements::new(&ReplacementMap(map)).unwrap()
+        Replacements::new(pairs.iter().copied()).unwrap()
     }
 
     #[test]
@@ -170,49 +129,30 @@ mod tests {
     }
 
     #[test]
-    fn test_apply_to_srt_leaves_indices_and_timestamps_untouched() {
-        let r = rules(&[("0", "zero"), ("1", "one")]);
-        let srt = "1\n00:00:01,000 --> 00:00:02,000\nUp 10 points\nand 1 more\n\n\
-                   10\n00:00:10,000 --> 00:00:11,000\n0 left\n";
-        assert_eq!(
-            r.apply_to_srt(srt),
-            "1\n00:00:01,000 --> 00:00:02,000\nUp onezero points\nand one more\n\n\
-             10\n00:00:10,000 --> 00:00:11,000\nzero left\n"
-        );
-    }
-
-    #[test]
     fn test_empty_rules_leave_text_identical() {
-        let r = Replacements::default();
-        assert_eq!(r.apply("abc"), "abc");
-        assert_eq!(
-            r.apply_to_srt("1\r\nx --> y\r\nabc\r\n"),
-            "1\r\nx --> y\r\nabc\r\n"
-        );
+        assert_eq!(Replacements::default().apply("abc"), "abc");
     }
 
     #[test]
     fn test_new_strips_nul_and_rejects_empty_keys() {
         let r = rules(&[("a\0b", "c\0d")]);
         assert_eq!(r.apply("ab"), "cd");
-        let map = ReplacementMap([("\0".to_string(), "x".to_string())].into());
-        assert!(Replacements::new(&map).is_err());
+        assert!(Replacements::new([("\0", "x")]).is_err());
     }
 
     #[test]
     fn test_new_rejects_too_many_rules() {
-        let map = (0..=MAX_REPLACEMENTS)
-            .map(|i| (format!("k{i}"), "v".to_string()))
+        let at_cap: Vec<(String, &str)> = (0..MAX_REPLACEMENTS)
+            .map(|i| (format!("k{i}"), "v"))
             .collect();
-        let err = Replacements::new(&ReplacementMap(map)).unwrap_err();
-        assert!(err.to_string().contains("Too many replacements"));
-    }
-
-    #[test]
-    fn test_replacement_map_deserializes_from_an_object() {
-        let map: ReplacementMap =
-            serde_json::from_value(serde_json::json!({ "Not.cafeta": "knot.kz" })).unwrap();
-        assert_eq!(map.0.get("Not.cafeta").map(String::as_str), Some("knot.kz"));
-        assert_eq!(ReplacementMap::json_schema()["type"], "object");
+        assert!(Replacements::new(at_cap).is_ok());
+        let over: Vec<(String, &str)> = (0..=MAX_REPLACEMENTS)
+            .map(|i| (format!("k{i}"), "v"))
+            .collect();
+        let err = Replacements::new(over).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Too many replacements (201): at most 200 are allowed"
+        );
     }
 }

@@ -89,18 +89,28 @@ CHANGELOG.md          release notes (Keep a Changelog)
 src/
   main.rs             CLI + MCP server wiring (stdio)
   audio/
-    mod.rs            TranscribeOptions, decoding
+    mod.rs            DecodeOptions, transcribe_pcm (VAD, decoding, segment
+                      post-processing) and the transcribe_audio WAV facade
     backend.rs        compute backend selection (GPU / CPU fallback)
-    replacements.rs   `replacements` argument: literal fixes on transcript text
-    transcript.rs     Segment model, output formats, SRT parsing
+    cache.rs          loaded-model cache and idle eviction
+    replacements.rs   validated literal fixes applied to transcript text
+    segment.rs        Segment model, fragment merging, plain text
+    transcript.rs     output formats rendered from segments, SRT parsing
     vad.rs            Silero VAD before decoding, timestamp mapping back
+    wav.rs            16-bit WAV reading for the ffmpeg pipeline
     whisper.rs        WhisperModel, model/VAD download and cache
     utils.rs          ffmpeg WAV conversion, SRT helpers
   sources/            yt-dlp downloaders + subtitle fetchers per platform
   screenshot/         capture_screenshot, sample_video_scenes
   transcriber/        transcribe_media tool and pipeline
     output.rs         `output_path`: atomic write and summary
-tests/                E2E suites (optional; `make e2e`)
+    replacement_map.rs  `replacements` tool argument (serde + JSON schema)
+tests/
+  mcp_server_discover.rs  stdio handshake + tools/list and CLI contracts
+  contracts/              golden files for those contracts
+  e2e_transcribe.rs       reference transcripts and latency benchmark
+                          (ignored; needs a local corpus, see README)
+  build_golden_corpus.sh  builds that corpus from any speech recording
 vendor/
   whisper-rs-sys/     patched copy (Vulkan loader opened at run time), wired in
                       through [patch.crates-io]; see vendor/README.md

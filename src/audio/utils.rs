@@ -2,6 +2,8 @@ use anyhow::Result;
 use std::process::{Command, Stdio};
 use tempfile::Builder;
 
+use super::replacements::Replacements;
+
 pub fn convert_to_wav(
     input_path: &str,
     start_timestamp: Option<&str>,
@@ -68,10 +70,52 @@ pub fn clean_srt(srt_content: &str) -> String {
     result.join(" ")
 }
 
+/// Applies `replacements` to the text lines of SRT content only. Indices,
+/// timing lines and blank lines are kept byte for byte, so a numeric key
+/// cannot corrupt `00:12:40,290`.
+pub fn replace_in_srt_text(replacements: &Replacements, srt: &str) -> String {
+    if replacements.is_empty() {
+        return srt.to_string();
+    }
+    let mut in_text = false;
+    srt.split_inclusive('\n')
+        .map(|line| {
+            if line.trim().is_empty() {
+                in_text = false;
+            } else if line.contains("-->") {
+                in_text = true;
+            } else if in_text {
+                return replacements.apply(line);
+            }
+            line.to_string()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn test_replace_in_srt_text_leaves_indices_and_timestamps_untouched() {
+        let r = Replacements::new([("0", "zero"), ("1", "one")]).unwrap();
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\nUp 10 points\nand 1 more\n\n\
+                   10\n00:00:10,000 --> 00:00:11,000\n0 left\n";
+        assert_eq!(
+            replace_in_srt_text(&r, srt),
+            "1\n00:00:01,000 --> 00:00:02,000\nUp onezero points\nand one more\n\n\
+             10\n00:00:10,000 --> 00:00:11,000\nzero left\n"
+        );
+    }
+
+    #[test]
+    fn test_replace_in_srt_text_without_rules_is_identical() {
+        assert_eq!(
+            replace_in_srt_text(&Replacements::default(), "1\r\nx --> y\r\nabc\r\n"),
+            "1\r\nx --> y\r\nabc\r\n"
+        );
+    }
 
     #[test]
     fn test_clean_srt() {

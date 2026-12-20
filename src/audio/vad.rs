@@ -7,6 +7,7 @@
 //! timestamps are mapped back to the original audio with a [`Timeline`].
 
 use anyhow::{Context, Result};
+use std::borrow::Cow;
 use std::path::Path;
 use whisper_rs::{WhisperVadContext, WhisperVadContextParams, WhisperVadParams};
 
@@ -38,14 +39,15 @@ pub struct Span {
 }
 
 /// The speech-only audio handed to the decoder, and how to map it back.
-pub struct SpeechAudio {
-    pub samples: Vec<f32>,
+pub struct SpeechAudio<'a> {
+    /// The caller's audio when nothing was cut, so it is never copied.
+    pub samples: Cow<'a, [f32]>,
     pub timeline: Timeline,
 }
 
-impl SpeechAudio {
+impl<'a> SpeechAudio<'a> {
     /// All of `samples`, with timestamps left unchanged (VAD off).
-    pub fn whole(samples: Vec<f32>) -> Self {
+    pub fn whole(samples: Cow<'a, [f32]>) -> Self {
         Self {
             samples,
             timeline: Timeline::identity(),
@@ -135,7 +137,7 @@ impl Timeline {
 
 /// Keeps only the speech in `samples`, detected with the Silero model at
 /// `model_path`.
-pub fn keep_speech(model_path: &Path, samples: &[f32]) -> Result<SpeechAudio> {
+pub fn keep_speech(model_path: &Path, samples: &[f32]) -> Result<SpeechAudio<'static>> {
     let spans = detect_speech(model_path, samples)?;
     let spans = widen(&spans, samples.len());
     let speech = splice(samples, &spans);
@@ -201,7 +203,7 @@ fn widen(spans: &[Span], len: usize) -> Vec<Span> {
 
 /// Concatenates `spans` of `samples` with [`GAP_SAMPLES`] of silence between
 /// them, recording where each span came from.
-fn splice(samples: &[f32], spans: &[Span]) -> SpeechAudio {
+pub(crate) fn splice(samples: &[f32], spans: &[Span]) -> SpeechAudio<'static> {
     let total: usize = spans.iter().map(|s| s.end - s.start).sum::<usize>()
         + GAP_SAMPLES * spans.len().saturating_sub(1);
     let mut out = Vec::with_capacity(total);
@@ -218,7 +220,7 @@ fn splice(samples: &[f32], spans: &[Span]) -> SpeechAudio {
         out.extend_from_slice(&samples[span.start..span.end]);
     }
     SpeechAudio {
-        samples: out,
+        samples: Cow::Owned(out),
         timeline: Timeline { spans: placed },
     }
 }
@@ -282,6 +284,14 @@ mod tests {
         let speech = splice(&[0.5; 10], &[]);
         assert!(speech.samples.is_empty());
         assert_eq!(speech.timeline.segment_to_original(42, 50), (42, 50));
+    }
+
+    #[test]
+    fn test_whole_audio_is_borrowed_not_copied() {
+        let samples = [0.5_f32; 10];
+        let speech = SpeechAudio::whole(Cow::Borrowed(&samples));
+        assert!(matches!(speech.samples, Cow::Borrowed(s) if s.as_ptr() == samples.as_ptr()));
+        assert!(speech.timeline.is_identity());
     }
 
     #[test]
