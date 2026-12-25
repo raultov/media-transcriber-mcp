@@ -1,6 +1,6 @@
 # Media Transcriber MCP
 
-[![Version](https://img.shields.io/badge/version-0.13.0-blue.svg)](Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.13.1-blue.svg)](Cargo.toml)
 
 An MCP (Model Context Protocol) server that brings video parsing, transcription, and understanding to your AI assistant.
 
@@ -32,6 +32,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the release notes of every version.
 ## Requirements
 
 - **FFmpeg:** Must be installed on your system and available in your `PATH`.
+- **yt-dlp:** Must be installed on your system and available in your `PATH`, and **kept up to date** (`yt-dlp -U`, or your package manager): YouTube ends up rejecting old versions with `HTTP Error 403: Forbidden`. For YouTube it also uses a [JavaScript runtime](https://github.com/yt-dlp/yt-dlp/wiki/EJS): Deno is picked up on its own, and any other needs a line in yt-dlp's configuration file, such as `--js-runtimes node`.
 - **curl:** Used to download models on first use (also required by `yt-dlp` workflows).
 - **Rust (optional):** If you are compiling from source.
 - **Disk space:** ~550 MB the first time, for the default model plus the VAD model.
@@ -215,7 +216,7 @@ Transcribes a local audio or video file to text. Supports native translation, mu
   - `source` (string, optional): Source hint — `"youtube"`, `"vimeo"`, `"reddit"`, `"twitter"`, `"instagram"`, or `"tiktok"`. Auto-detected from the URL when omitted.
   - `browser_cookies` (string, optional): Extract cookies from a browser for authentication (e.g., `"chrome"`, `"firefox"`, `"safari"`, `"edge"`). **Required for Instagram**, may be needed for TikTok.
   - `start_timestamp` (string, optional): Chunking — start offset for partial transcription (e.g. `"00:20:00"` or `"1200"`). Omit to start from the beginning. With `"srt"` and `"timestamped_text"`, segment timestamps are automatically offset by `start_timestamp` so they match the absolute time in the original media.
-  - `duration_secs` (integer, optional): Chunking — how many seconds to transcribe from `start_timestamp`. Omit to transcribe to the end. For very long files (>20 min), use this together with `start_timestamp` to iterate in windows and avoid context window overflow.
+  - `duration_secs` (integer, optional): Chunking — how many seconds to transcribe from `start_timestamp`. Omit to transcribe to the end. For very long files (>20 min), use this together with `start_timestamp` to iterate in windows and avoid context window overflow. With an online video, every call downloads the whole audio before cutting its window, so a single call with `output_path` is faster than many windows.
   - `language` (string, optional): Spoken language ISO code (e.g. `"es"`, `"en"`). **Strongly recommended when known.** Defaults to `"auto"`, which re-detects the language on every call from the first seconds of audio and can get it wrong on silence or music.
   - `initial_prompt` (string, optional): Vocabulary hint — jargon, acronyms and proper nouns expected in the audio (e.g. `"WebMCP, knot.kz, chrome-debug, OpenCode"`). Whisper cannot guess terms it has never seen in context, so this is what makes technical talks come out readable. With `vad: false`, each 30 s window is normally decoded without the text before it, because on long runs that context makes Whisper split its output into one or two words per segment. whisper.cpp only passes `initial_prompt` through that context, so with a prompt the context is kept, and the server joins the fragments back into sentences.
   - `model` (string, optional): `"large-v3-turbo-q5_0"` (default), `"medium"`, `"small"` or `"base"`. See [Models](#models). Ignored when the server was started with `WHISPER_MODEL_PATH`.
