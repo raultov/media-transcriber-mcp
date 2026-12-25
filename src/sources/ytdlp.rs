@@ -63,16 +63,7 @@ pub fn ytdlp_download_video(url: &str, browser_cookies: Option<&str>) -> Result<
 
     cmd.arg(url);
 
-    let output = cmd
-        .output()
-        .map_err(|e| anyhow!("Failed to execute yt-dlp: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(anyhow!("yt-dlp failed: {}", stderr));
-    }
-
-    parse_last_filepath(&output.stdout)
+    run_download(&mut cmd)
 }
 
 /// Download the best audio track of `url`, in the format the site serves.
@@ -105,20 +96,43 @@ pub fn ytdlp_download_audio(url: &str, browser_cookies: Option<&str>) -> Result<
 
     cmd.arg(url);
 
-    let output = cmd
-        .output()
-        .map_err(|e| anyhow!("Failed to execute yt-dlp: {}", e))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(anyhow!("yt-dlp failed: {}", stderr));
-    }
-
-    let path = parse_last_filepath(&output.stdout)?;
+    let path = run_download(&mut cmd)?;
     Ok(DownloadedAudio { path, _dir: dir })
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
+
+/// Times yt-dlp is run for a download that keeps being rejected.
+const DOWNLOAD_ATTEMPTS: u32 = 5;
+
+/// What yt-dlp reports when it could read the page of a video, but the server
+/// refused its media.
+const MEDIA_REJECTED: &str = "unable to download video data: HTTP Error 403";
+
+/// Runs `cmd`, a yt-dlp download that prints the path of the finished file,
+/// and returns that path.
+///
+/// YouTube refuses about one in five of the media URLs it hands out, even to
+/// an up-to-date yt-dlp. yt-dlp does not retry those, but running it again
+/// gets new URLs.
+fn run_download(cmd: &mut Command) -> Result<PathBuf> {
+    let mut attempt = 1;
+    loop {
+        let output = cmd
+            .output()
+            .map_err(|e| anyhow!("Failed to execute yt-dlp: {}", e))?;
+        if output.status.success() {
+            return parse_last_filepath(&output.stdout);
+        }
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if attempt == DOWNLOAD_ATTEMPTS || !stderr.contains(MEDIA_REJECTED) {
+            return Err(anyhow!("yt-dlp failed: {}", stderr));
+        }
+        attempt += 1;
+        eprintln!("yt-dlp: HTTP 403 for the media, attempt {attempt} of {DOWNLOAD_ATTEMPTS}");
+    }
+}
 
 /// Pick the last non-empty line from `stdout` and treat it as the file path.
 fn parse_last_filepath(stdout: &[u8]) -> Result<PathBuf> {
@@ -173,6 +187,53 @@ mod tests {
         assert!(path.exists());
         drop(audio);
         assert!(!path.exists());
+    }
+
+    /// Runs a download with `script` standing in for yt-dlp. The script finds
+    /// the number of the current attempt in `$n`. Returns the result and the
+    /// attempts made.
+    #[cfg(unix)]
+    fn run_stub(script: &str) -> (Result<PathBuf>, usize) {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("attempts");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg(format!("echo >> \"$0\"; n=$(grep -c '' \"$0\"); {script}"))
+            .arg(&log);
+        let result = run_download(&mut cmd);
+        let attempts = std::fs::read_to_string(&log).unwrap().lines().count();
+        (result, attempts)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_download_is_retried_when_the_media_is_rejected() {
+        let (result, attempts) = run_stub(
+            "[ $n -eq 3 ] && echo /tmp/video.webm && exit
+             echo 'ERROR: unable to download video data: HTTP Error 403: Forbidden' >&2; exit 1",
+        );
+        assert_eq!(result.unwrap(), Path::new("/tmp/video.webm"));
+        assert_eq!(attempts, 3);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_download_gives_up_when_the_media_is_always_rejected() {
+        let (result, attempts) = run_stub(
+            "echo 'ERROR: unable to download video data: HTTP Error 403: Forbidden' >&2; exit 1",
+        );
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("HTTP Error 403: Forbidden"), "{error}");
+        assert_eq!(attempts, DOWNLOAD_ATTEMPTS as usize);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_other_download_errors_are_not_retried() {
+        let (result, attempts) = run_stub("echo 'ERROR: Video unavailable' >&2; exit 1");
+        let error = result.unwrap_err().to_string();
+        assert_eq!(error, "yt-dlp failed: ERROR: Video unavailable\n");
+        assert_eq!(attempts, 1);
     }
 
     #[test]
