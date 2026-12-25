@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::path::PathBuf;
 
-use super::ytdlp::{ytdlp_download_audio, ytdlp_download_subtitles, ytdlp_download_video};
+use super::ytdlp::{ytdlp_download_audio, ytdlp_download_video};
 
 /// Returns `true` when `url` points to a Twitter / X video.
 ///
@@ -32,10 +32,6 @@ pub fn download_twitter_audio(
     browser_cookies: Option<&str>,
 ) -> Result<PathBuf> {
     ytdlp_download_audio(url, start_timestamp, duration_secs, browser_cookies)
-}
-
-pub fn download_twitter_subtitles(url: &str, browser_cookies: Option<&str>) -> Result<PathBuf> {
-    ytdlp_download_subtitles(url, browser_cookies)
 }
 
 #[cfg(test)]

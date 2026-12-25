@@ -15,21 +15,17 @@ mod replacement_map;
 
 use crate::audio::transcribe_wav;
 use crate::audio::transcript::{self, OutputFormat};
-use crate::audio::utils::{clean_srt, convert_to_wav, replace_in_srt_text};
+use crate::audio::utils::convert_to_wav;
 use crate::audio::whisper::{
     DEFAULT_MODEL, WhisperModel, default_cache_dir, get_or_download_model,
     get_or_download_vad_model,
 };
-use crate::sources::instagram::{
-    download_instagram_audio, download_instagram_subtitles, is_instagram_url,
-};
-use crate::sources::reddit::{download_reddit_audio, download_reddit_subtitles, is_reddit_url};
-use crate::sources::tiktok::{download_tiktok_audio, download_tiktok_subtitles, is_tiktok_url};
-use crate::sources::twitter::{download_twitter_audio, download_twitter_subtitles, is_twitter_url};
-use crate::sources::vimeo::{download_vimeo_audio, download_vimeo_subtitles, is_vimeo_url};
-use crate::sources::youtube::{
-    download_youtube_audio, download_youtube_subtitles, filter_srt_by_range, is_youtube_query,
-};
+use crate::sources::instagram::{download_instagram_audio, is_instagram_url};
+use crate::sources::reddit::{download_reddit_audio, is_reddit_url};
+use crate::sources::tiktok::{download_tiktok_audio, is_tiktok_url};
+use crate::sources::twitter::{download_twitter_audio, is_twitter_url};
+use crate::sources::vimeo::{download_vimeo_audio, is_vimeo_url};
+use crate::sources::youtube::{download_youtube_audio, is_youtube_query};
 use crate::sources::ytdlp::parse_timestamp_to_secs;
 use replacement_map::ReplacementMap;
 
@@ -186,72 +182,6 @@ fn parse_request(
         replacements,
         output_path,
     })
-}
-
-/// Serves an existing subtitle track instead of running Whisper.
-///
-/// Returns `Some` when the request is fully served and `None` when the caller
-/// should fall through to the Whisper path (no track available, or the format
-/// needs diarization).
-fn try_remote_subtitles(req: &TranscribeRequest) -> Option<String> {
-    if req.task != "transcribe" {
-        return None;
-    }
-
-    let cookies = req.cookies.as_deref();
-    let file_path = req.file_path.as_str();
-    let subtitle_result = match req.source {
-        MediaSource::YouTube => Some(download_youtube_subtitles(file_path, cookies)),
-        MediaSource::Vimeo => Some(download_vimeo_subtitles(file_path, cookies)),
-        MediaSource::Reddit => Some(download_reddit_subtitles(file_path, cookies)),
-        MediaSource::Twitter => Some(download_twitter_subtitles(file_path, cookies)),
-        MediaSource::Instagram => Some(download_instagram_subtitles(file_path, cookies)),
-        MediaSource::TikTok => Some(download_tiktok_subtitles(file_path, cookies)),
-        MediaSource::Local => None,
-    }?;
-
-    match subtitle_result {
-        Ok(srt_path) => render_subtitle_file(req, &srt_path),
-        Err(e) => {
-            eprintln!(
-                "Subtitles not available for '{}'. Falling back to Whisper. Error: {}",
-                file_path, e
-            );
-            None
-        }
-    }
-}
-
-/// Turns a downloaded SRT file into the requested output format.
-///
-/// `text_speakers` deliberately falls through to Whisper because a subtitle
-/// track carries no speaker information. Replacements go to the text lines
-/// before any conversion, so they reach every format the same way.
-fn render_subtitle_file(req: &TranscribeRequest, srt_path: &Path) -> Option<String> {
-    let raw_content = match std::fs::read_to_string(srt_path) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("Failed to read subtitle file at {srt_path:?}: {e}");
-            return None;
-        }
-    };
-
-    let start_secs = req.start_ts.as_deref().map(parse_timestamp_to_secs);
-    let content = replace_in_srt_text(
-        &req.replacements,
-        &filter_srt_by_range(&raw_content, start_secs, req.duration),
-    );
-
-    let rendered = match req.output_format {
-        OutputFormat::Text => clean_srt(&content),
-        OutputFormat::Srt => content,
-        OutputFormat::TimestampedText => transcript::render(
-            OutputFormat::TimestampedText,
-            &transcript::parse_srt(&content),
-        ),
-        OutputFormat::TextSpeakers => return None,
-    };
-    Some(rendered)
 }
 
 /// Obtains the media to transcribe: a local path as-is, or a remote download.
@@ -542,13 +472,8 @@ pub async fn handle_transcribe_media(
     let req = parse_request(engine.model_path.as_deref(), params)?;
     let guard = ProgressGuard::start(progress_token, sink, PROGRESS_HEARTBEAT_INTERVAL);
 
-    let text = match try_remote_subtitles(&req) {
-        Some(text) => text,
-        None => {
-            let media_path = resolve_media_path(&req)?;
-            transcribe_with_whisper(engine, &req, &media_path, Some(guard.callback())).await?
-        }
-    };
+    let media_path = resolve_media_path(&req)?;
+    let text = transcribe_with_whisper(engine, &req, &media_path, Some(guard.callback())).await?;
     deliver(&req, &text)
 }
 
@@ -780,27 +705,6 @@ mod tests {
     }
 
     #[test]
-    fn test_render_subtitle_file_applies_replacements_to_text_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let srt = dir.path().join("subs.srt");
-        std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,000\nNot.cafeta 1\n\n").unwrap();
-
-        let mut req = request_from(json!({
-            "file_path": "x.mp4",
-            "output_format": "srt",
-            "replacements": { "Not.cafeta": "knot.kz", "1": "one" }
-        }));
-        let served = render_subtitle_file(&req, &srt).unwrap();
-        assert_eq!(served, "1\n00:00:01,000 --> 00:00:02,000\nknot.kz one\n\n");
-
-        req.output_format = OutputFormat::TimestampedText;
-        assert_eq!(
-            render_subtitle_file(&req, &srt).unwrap(),
-            "[00:01] knot.kz one"
-        );
-    }
-
-    #[test]
     fn test_deliver_returns_the_text_without_output_path() {
         let req = request_from(json!({ "file_path": "a.mp4" }));
         let result = deliver(&req, "Hola mundo").unwrap();
@@ -881,54 +785,6 @@ mod tests {
     }
 
     #[test]
-    fn test_try_remote_subtitles_local_returns_none() {
-        let req = request_from(json!({ "file_path": "/tmp/does-not-exist.mp4" }));
-        assert!(try_remote_subtitles(&req).is_none());
-    }
-
-    #[test]
-    fn test_try_remote_subtitles_skips_translate_task() {
-        let req = request_from(json!({
-            "file_path": "https://www.youtube.com/watch?v=abc",
-            "task": "translate"
-        }));
-        assert!(try_remote_subtitles(&req).is_none());
-    }
-
-    #[test]
-    fn test_try_remote_subtitles_skips_speakers_format() {
-        // text_speakers needs diarization, which subtitle tracks do not carry.
-        let dir = tempfile::tempdir().unwrap();
-        let srt = dir.path().join("subs.srt");
-        std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,000\nHello world\n\n").unwrap();
-
-        let mut req = request_from(json!({ "file_path": "x.mp4" }));
-        req.output_format = OutputFormat::TextSpeakers;
-        assert!(render_subtitle_file(&req, &srt).is_none());
-
-        req.output_format = OutputFormat::Srt;
-        let served = render_subtitle_file(&req, &srt).expect("srt should be served");
-        assert!(served.contains("Hello world"));
-    }
-
-    #[test]
-    fn test_render_subtitle_file_timestamped_text() {
-        let dir = tempfile::tempdir().unwrap();
-        let srt = dir.path().join("subs.srt");
-        std::fs::write(
-            &srt,
-            "1\n00:00:01,000 --> 00:00:02,000\nHello world\n\n\
-             2\n00:01:05,000 --> 00:01:07,000\nSecond\nline\n\n",
-        )
-        .unwrap();
-
-        let mut req = request_from(json!({ "file_path": "x.mp4" }));
-        req.output_format = OutputFormat::TimestampedText;
-        let served = render_subtitle_file(&req, &srt).expect("timestamped_text should be served");
-        assert_eq!(served, "[00:01] Hello world\n[01:05] Second line");
-    }
-
-    #[test]
     fn test_parse_request_output_formats() {
         let req =
             request_from(json!({ "file_path": "a.mp4", "output_format": "timestamped_text" }));
@@ -937,69 +793,6 @@ mod tests {
             rejection(json!({ "file_path": "a.mp4", "output_format": "json" })),
             "Invalid output_format 'json': use 'text', 'timestamped_text', 'srt' or 'text_speakers'"
         );
-    }
-
-    #[test]
-    fn test_render_subtitle_file_serves_cues_unmerged() {
-        // Subtitle cues are served as they are: the fragment merging of the
-        // Whisper path never runs on them.
-        let dir = tempfile::tempdir().unwrap();
-        let srt = dir.path().join("subs.srt");
-        let content = "1\n00:00:01,000 --> 00:00:01,500\nuna\n\n\
-                       2\n00:00:01,500 --> 00:00:02,000\ncolisión\n\n";
-        std::fs::write(&srt, content).unwrap();
-
-        let mut req = request_from(json!({ "file_path": "x.mp4" }));
-        assert_eq!(render_subtitle_file(&req, &srt).unwrap(), "una colisión");
-        req.output_format = OutputFormat::TimestampedText;
-        assert_eq!(
-            render_subtitle_file(&req, &srt).unwrap(),
-            "[00:01] una\n[00:01] colisión"
-        );
-        req.output_format = OutputFormat::Srt;
-        assert_eq!(render_subtitle_file(&req, &srt).unwrap(), content);
-    }
-
-    #[test]
-    fn test_render_subtitle_file_range_and_replacements_keep_srt_timing() {
-        let dir = tempfile::tempdir().unwrap();
-        let srt = dir.path().join("subs.srt");
-        std::fs::write(
-            &srt,
-            "1\n00:00:01,000 --> 00:00:02,000\nUp 10\n\n\
-             2\n00:00:05,000 --> 00:00:07,000\n0 left 1\n\n\
-             3\n00:00:15,000 --> 00:00:16,000\nAfter\n\n",
-        )
-        .unwrap();
-        let req = request_from(json!({
-            "file_path": "x.mp4",
-            "output_format": "srt",
-            "start_timestamp": "00:00:04",
-            "duration_secs": 8,
-            "replacements": { "0": "zero", "1": "one" }
-        }));
-        assert_eq!(
-            render_subtitle_file(&req, &srt).unwrap(),
-            "1\n00:00:05,000 --> 00:00:07,000\nzero left one\n\n"
-        );
-    }
-
-    #[test]
-    fn test_render_subtitle_file_text_strips_markup() {
-        let dir = tempfile::tempdir().unwrap();
-        let srt = dir.path().join("subs.srt");
-        std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:02,000\nHello world\n\n").unwrap();
-
-        let mut req = request_from(json!({ "file_path": "x.mp4" }));
-        req.output_format = OutputFormat::Text;
-        let served = render_subtitle_file(&req, &srt).expect("text should be served");
-        assert_eq!(served, "Hello world");
-    }
-
-    #[test]
-    fn test_render_subtitle_file_missing_returns_none() {
-        let req = request_from(json!({ "file_path": "x.mp4" }));
-        assert!(render_subtitle_file(&req, Path::new("/nope/missing.srt")).is_none());
     }
 
     #[test]

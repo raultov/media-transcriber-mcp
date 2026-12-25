@@ -1,8 +1,4 @@
 //! The output formats of `transcribe_media`, rendered from [`Segment`]s.
-//!
-//! Whisper output and downloaded subtitle tracks are both turned into
-//! segments first, so every format is rendered the same way whatever the
-//! source.
 
 use anyhow::Result;
 
@@ -124,42 +120,6 @@ pub fn format_srt_segment(index: usize, t0: i64, t1: i64, text: &str) -> String 
         format_timestamp(t1),
         text.trim()
     )
-}
-
-/// Parses an SRT timestamp (`hh:mm:ss,mmm`, `.` also accepted) into 10 ms
-/// ticks. Malformed fields count as zero.
-pub fn parse_srt_timestamp(ts: &str) -> i64 {
-    let ts = ts.trim();
-    let (clock, frac) = ts.split_once([',', '.']).unwrap_or((ts, ""));
-    let secs = clock.split(':').fold(0_i64, |acc, part| {
-        acc * 60 + part.parse::<i64>().unwrap_or(0)
-    });
-    let millis: String = frac.chars().chain(std::iter::repeat('0')).take(3).collect();
-    secs * 100 + millis.parse::<i64>().unwrap_or(0) / 10
-}
-
-/// Parses SRT content into segments.
-///
-/// Blocks without a `-->` timing line are skipped, and cue settings after
-/// the end time (`align:start ...`) are ignored. Multi-line text is joined
-/// with spaces.
-pub fn parse_srt(content: &str) -> Vec<Segment> {
-    let mut segments = Vec::new();
-    let mut lines = content.lines().map(str::trim);
-    while let Some(line) = lines.next() {
-        let Some((start, rest)) = line.split_once("-->") else {
-            continue;
-        };
-        let end = rest.split_whitespace().next().unwrap_or_default();
-        let text: Vec<&str> = lines.by_ref().take_while(|l| !l.is_empty()).collect();
-        segments.push(Segment {
-            t0: parse_srt_timestamp(start),
-            t1: parse_srt_timestamp(end),
-            text: text.join(" "),
-            speaker: 1,
-        });
-    }
-    segments
 }
 
 #[cfg(test)]
@@ -332,36 +292,5 @@ mod tests {
     #[test]
     fn test_render_timestamped_text_counts_minutes_past_the_hour_without_hours() {
         assert_eq!(format_clock(TICKS_PER_HOUR - 100, false), "59:59");
-    }
-
-    #[test]
-    fn test_parse_srt_timestamp() {
-        assert_eq!(parse_srt_timestamp("00:00:01,500"), 150);
-        assert_eq!(parse_srt_timestamp("01:02:03.040"), 372_304);
-        assert_eq!(parse_srt_timestamp(" 00:00:02,5 "), 250);
-        assert_eq!(parse_srt_timestamp("00:00:02"), 200);
-        assert_eq!(parse_srt_timestamp("garbage"), 0);
-    }
-
-    #[test]
-    fn test_parse_srt_reads_blocks() {
-        let srt = "1\r\n00:00:01,000 --> 00:00:02,500 align:start\r\nHello\r\nworld\r\n\r\n\
-                   2\n00:01:05,000 --> 00:01:06,000\nSecond\n";
-        assert_eq!(
-            parse_srt(srt),
-            vec![
-                seg(100, 250, "Hello world", 1),
-                seg(6_500, 6_600, "Second", 1)
-            ]
-        );
-    }
-
-    #[test]
-    fn test_parse_srt_then_render_timestamped_text() {
-        let srt = "1\n00:00:01,000 --> 00:00:02,000\nHello world\n\n";
-        assert_eq!(
-            render(OutputFormat::TimestampedText, &parse_srt(srt)),
-            "[00:01] Hello world"
-        );
     }
 }

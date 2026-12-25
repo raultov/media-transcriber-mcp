@@ -91,11 +91,11 @@ src/
   audio/
     mod.rs            transcribe_wav: WAV file -> media-transcriber-core
                       engine, and the model/VAD log lines
-    transcript.rs     output formats rendered from segments, SRT parsing
+    transcript.rs     output formats rendered from segments
     wav.rs            16-bit WAV reading for the ffmpeg pipeline
     whisper.rs        WhisperModel, model/VAD download and cache
-    utils.rs          ffmpeg WAV conversion, SRT helpers
-  sources/            yt-dlp downloaders + subtitle fetchers per platform
+    utils.rs          ffmpeg WAV conversion
+  sources/            yt-dlp downloaders per platform
   screenshot/         capture_screenshot, sample_video_scenes
   transcriber/        transcribe_media tool and pipeline
     evictor.rs        tokio task that frees the idle model
