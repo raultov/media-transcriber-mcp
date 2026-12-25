@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
+## [0.13.1] - 2026-12-25
+
+### Fixed
+
+- **A window of an online video could come back with the text of another one, and no error.** The audio was always saved as `/tmp/<video id>.mp3`, whatever the window, and never deleted, and yt-dlp takes a file with that name for the finished download. After one `start_timestamp` / `duration_secs` window of a video, any other window of it, and the whole video too, returned the text of the first one with the timestamps of the one requested. Every call now downloads to a temporary directory of its own, deleted as soon as the audio is converted. All online sources were affected since 0.7.3, so transcripts made in windows with those versions are worth checking.
+- **An occasional `HTTP Error 403: Forbidden` from YouTube no longer fails the call.** YouTube refuses some media URLs even to an up-to-date yt-dlp (5 of 24 when measured), and a new run gets new ones, so a rejected download is now tried up to five times. The three tools benefit from it.
+
+### Changed
+
+- **Windows of online videos are cut locally from the whole audio**, instead of downloading only the section. yt-dlp leaves sections to ffmpeg, which YouTube slows down to about playback speed: a 20-minute section takes some 14 minutes, and the whole audio of a 98-minute video about 15 seconds. It uses more bandwidth in exchange (83 MB per call for that video). The audio is no longer transcoded to mp3 on the way.
+- **The server no longer asks the platforms for subtitle tracks before running Whisper.** It never got to use one since 0.4.2, because it read the path of the file at a yt-dlp stage that does not run with `--skip-download`. Transcripts come from Whisper, as they always did.
+- The README lists `yt-dlp` as a requirement, and why it has to be up to date.
+
 ## [0.13.0] - 2026-12-20
 
 ### Added

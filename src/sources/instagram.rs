@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::path::PathBuf;
 
-use super::ytdlp::{ytdlp_download_audio, ytdlp_download_subtitles, ytdlp_download_video};
+use super::ytdlp::{DownloadedAudio, ytdlp_download_audio, ytdlp_download_video};
 
 /// Returns `true` when `url` points to an Instagram video (Reels, Posts, IGTV).
 ///
@@ -30,15 +30,9 @@ pub fn download_instagram_video(url: &str, browser_cookies: Option<&str>) -> Res
 
 pub fn download_instagram_audio(
     url: &str,
-    start_timestamp: Option<&str>,
-    duration_secs: Option<u64>,
     browser_cookies: Option<&str>,
-) -> Result<PathBuf> {
-    ytdlp_download_audio(url, start_timestamp, duration_secs, browser_cookies)
-}
-
-pub fn download_instagram_subtitles(url: &str, browser_cookies: Option<&str>) -> Result<PathBuf> {
-    ytdlp_download_subtitles(url, browser_cookies)
+) -> Result<DownloadedAudio> {
+    ytdlp_download_audio(url, browser_cookies)
 }
 
 #[cfg(test)]
