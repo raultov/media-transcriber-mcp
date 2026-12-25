@@ -4,8 +4,27 @@
 /// correct query string / URL and then delegates the actual yt-dlp invocation
 /// to the helpers in this module.
 use anyhow::{Result, anyhow};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use tempfile::TempDir;
+
+/// The whole audio track of an online video, downloaded for one call and
+/// deleted when dropped.
+///
+/// Every download gets a directory of its own: yt-dlp takes a file that
+/// already has the target name for the finished download, so a shared one
+/// could serve the leftovers of another call.
+#[derive(Debug)]
+pub struct DownloadedAudio {
+    path: PathBuf,
+    _dir: TempDir,
+}
+
+impl DownloadedAudio {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
 
 /// Verify that `yt-dlp` is installed and reachable in PATH.
 pub fn check_ytdlp_available() -> Result<()> {
@@ -16,6 +35,9 @@ pub fn check_ytdlp_available() -> Result<()> {
 }
 
 /// Download the best video (≤720p) for `url` and return the path to the merged mp4 file.
+///
+/// The file is kept on purpose, so every screenshot of a video reuses the
+/// same download.
 ///
 /// When `browser_cookies` is provided (e.g. `"chrome"`, `"firefox"`), yt-dlp
 /// will extract cookies from the named browser so that authentication-gated
@@ -53,49 +75,35 @@ pub fn ytdlp_download_video(url: &str, browser_cookies: Option<&str>) -> Result<
     parse_last_filepath(&output.stdout)
 }
 
-/// Download audio-only for `url` as an mp3 file.
+/// Download the best audio track of `url`, in the format the site serves.
 ///
-/// When `start_timestamp` / `duration_secs` are provided yt-dlp will fetch only
-/// that section from the remote server, saving bandwidth significantly.
+/// It is always the whole track, and the caller cuts the part it needs.
+/// yt-dlp can download a single section, but it leaves that to ffmpeg, which
+/// YouTube slows down to about playback speed: a 20-minute section takes some
+/// 14 minutes, and the whole audio of a 98-minute video about 15 seconds.
 ///
 /// When `browser_cookies` is provided (e.g. `"chrome"`, `"firefox"`), yt-dlp
 /// will extract cookies from the named browser for authentication-gated sources.
-pub fn ytdlp_download_audio(
-    url: &str,
-    start_timestamp: Option<&str>,
-    duration_secs: Option<u64>,
-    browser_cookies: Option<&str>,
-) -> Result<PathBuf> {
+pub fn ytdlp_download_audio(url: &str, browser_cookies: Option<&str>) -> Result<DownloadedAudio> {
     check_ytdlp_available()?;
 
-    let output_template = "/tmp/%(id)s.%(ext)s";
+    let dir = tempfile::tempdir()?;
 
     let mut cmd = Command::new("yt-dlp");
-    cmd.arg("-x").arg("--audio-format").arg("mp3");
+    cmd.arg("-f")
+        .arg("bestaudio/best")
+        .arg("-P")
+        .arg(dir.path())
+        .arg("-o")
+        .arg("%(id)s.%(ext)s")
+        .arg("--print")
+        .arg("after_move:filepath");
 
     if let Some(browser) = browser_cookies {
         cmd.arg("--cookies-from-browser").arg(browser);
     }
 
-    // If a time range is requested, download only that section to save bandwidth.
-    if start_timestamp.is_some() || duration_secs.is_some() {
-        let start = start_timestamp.unwrap_or("0");
-        let section = if let Some(dur) = duration_secs {
-            let start_secs = parse_timestamp_to_secs(start);
-            let end_secs = start_secs + dur;
-            format!("*{}-{}", start_secs, end_secs)
-        } else {
-            format!("*{}-inf", parse_timestamp_to_secs(start))
-        };
-        cmd.arg("--download-sections").arg(&section);
-        cmd.arg("--force-keyframes-at-cuts");
-    }
-
-    cmd.arg("-o")
-        .arg(output_template)
-        .arg("--print")
-        .arg("after_move:filepath")
-        .arg(url);
+    cmd.arg(url);
 
     let output = cmd
         .output()
@@ -106,7 +114,8 @@ pub fn ytdlp_download_audio(
         return Err(anyhow!("yt-dlp failed: {}", stderr));
     }
 
-    parse_last_filepath(&output.stdout)
+    let path = parse_last_filepath(&output.stdout)?;
+    Ok(DownloadedAudio { path, _dir: dir })
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -149,6 +158,22 @@ pub fn parse_timestamp_to_secs(ts: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_downloaded_audio_is_deleted_when_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("video.webm");
+        std::fs::write(&path, "audio").unwrap();
+
+        let audio = DownloadedAudio {
+            path: path.clone(),
+            _dir: dir,
+        };
+        assert_eq!(audio.path(), path);
+        assert!(path.exists());
+        drop(audio);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn test_parse_timestamp_to_secs() {

@@ -2,6 +2,7 @@ use rust_mcp_sdk::{macros, schema::*};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use tempfile::NamedTempFile;
 use tokio::sync::watch;
 
 use media_transcriber_core::{
@@ -26,7 +27,7 @@ use crate::sources::tiktok::{download_tiktok_audio, is_tiktok_url};
 use crate::sources::twitter::{download_twitter_audio, is_twitter_url};
 use crate::sources::vimeo::{download_vimeo_audio, is_vimeo_url};
 use crate::sources::youtube::{download_youtube_audio, is_youtube_query};
-use crate::sources::ytdlp::parse_timestamp_to_secs;
+use crate::sources::ytdlp::{DownloadedAudio, parse_timestamp_to_secs};
 use replacement_map::ReplacementMap;
 
 #[macros::mcp_tool(
@@ -184,29 +185,52 @@ fn parse_request(
     })
 }
 
+/// The media to transcribe.
+#[derive(Debug)]
+enum MediaFile {
+    /// The caller's own file, used in place.
+    Local(PathBuf),
+    /// Audio downloaded for this call, deleted when dropped.
+    Downloaded(DownloadedAudio),
+}
+
+impl MediaFile {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Local(path) => path,
+            Self::Downloaded(audio) => audio.path(),
+        }
+    }
+}
+
 /// Obtains the media to transcribe: a local path as-is, or a remote download.
-fn resolve_media_path(req: &TranscribeRequest) -> std::result::Result<String, CallToolError> {
+fn resolve_media(req: &TranscribeRequest) -> std::result::Result<MediaFile, CallToolError> {
     let file_path = req.file_path.as_str();
-    let start_ts = req.start_ts.as_deref();
-    let duration = req.duration;
     let cookies = req.cookies.as_deref();
 
-    // Remote sources trim the audio while downloading, so chunking is handled
-    // there rather than in ffmpeg.
     let downloaded = match req.source {
-        MediaSource::YouTube => download_youtube_audio(file_path, start_ts, duration, cookies),
-        MediaSource::Vimeo => download_vimeo_audio(file_path, start_ts, duration, cookies),
-        MediaSource::Reddit => download_reddit_audio(file_path, start_ts, duration, cookies),
-        MediaSource::Twitter => download_twitter_audio(file_path, start_ts, duration, cookies),
-        MediaSource::Instagram => download_instagram_audio(file_path, start_ts, duration, cookies),
-        MediaSource::TikTok => download_tiktok_audio(file_path, start_ts, duration, cookies),
-        MediaSource::Local => return Ok(file_path.to_string()),
+        MediaSource::YouTube => download_youtube_audio(file_path, cookies),
+        MediaSource::Vimeo => download_vimeo_audio(file_path, cookies),
+        MediaSource::Reddit => download_reddit_audio(file_path, cookies),
+        MediaSource::Twitter => download_twitter_audio(file_path, cookies),
+        MediaSource::Instagram => download_instagram_audio(file_path, cookies),
+        MediaSource::TikTok => download_tiktok_audio(file_path, cookies),
+        MediaSource::Local => return Ok(MediaFile::Local(file_path.into())),
     };
 
-    match downloaded {
-        Ok(p) => Ok(p.to_string_lossy().to_string()),
-        Err(e) => Err(CallToolError::from_message(e.to_string())),
-    }
+    downloaded
+        .map(MediaFile::Downloaded)
+        .map_err(|e| CallToolError::from_message(e.to_string()))
+}
+
+/// Cuts the requested window out of `media`, as the WAV the decoder reads.
+fn window_to_wav(req: &TranscribeRequest, media: &Path) -> anyhow::Result<NamedTempFile> {
+    let start = req.start_ts.as_deref().map(|ts| match req.source {
+        MediaSource::Local => ts.to_string(),
+        // Online videos also take starts that ffmpeg rejects, such as "90:00".
+        _ => parse_timestamp_to_secs(ts).to_string(),
+    });
+    convert_to_wav(&media.to_string_lossy(), start.as_deref(), req.duration)
 }
 
 /// Default interval between MCP progress heartbeats.
@@ -333,17 +357,13 @@ async fn run_progress_loop(
 async fn transcribe_with_whisper(
     engine: &WhisperEngine,
     req: &TranscribeRequest,
-    media_path: &str,
+    media: MediaFile,
     progress: Option<ProgressCallback>,
 ) -> std::result::Result<String, CallToolError> {
-    // Local files are chunked by ffmpeg; remote ones were trimmed on download.
-    let (ffmpeg_start, ffmpeg_duration) = match req.source {
-        MediaSource::Local => (req.start_ts.as_deref(), req.duration),
-        _ => (None, None),
-    };
-
-    let wav_file = convert_to_wav(media_path, ffmpeg_start, ffmpeg_duration)
+    let wav_file = window_to_wav(req, media.path())
         .map_err(|e| CallToolError::from_message(format!("Error converting to WAV: {e}")))?;
+    // Decoding only needs the WAV: free the disk space of a download now.
+    drop(media);
 
     // Serialize model downloads and Whisper decoding so concurrent calls
     // neither race on `.part` files nor spawn 32+ threads at once.
@@ -472,8 +492,8 @@ pub async fn handle_transcribe_media(
     let req = parse_request(engine.model_path.as_deref(), params)?;
     let guard = ProgressGuard::start(progress_token, sink, PROGRESS_HEARTBEAT_INTERVAL);
 
-    let media_path = resolve_media_path(&req)?;
-    let text = transcribe_with_whisper(engine, &req, &media_path, Some(guard.callback())).await?;
+    let media = resolve_media(&req)?;
+    let text = transcribe_with_whisper(engine, &req, media, Some(guard.callback())).await?;
     deliver(&req, &text)
 }
 
@@ -495,6 +515,7 @@ fn deliver(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::wav::{read_wav_samples, tests::write_wav};
     use serde_json::json;
 
     #[test]
@@ -796,9 +817,53 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_media_path_local() {
+    fn test_resolve_media_uses_a_local_file_in_place() {
         let req = request_from(json!({ "file_path": "/tmp/local.mp4" }));
-        assert_eq!(resolve_media_path(&req).unwrap(), "/tmp/local.mp4");
+        let media = resolve_media(&req).unwrap();
+        assert!(matches!(media, MediaFile::Local(_)));
+        assert_eq!(media.path(), Path::new("/tmp/local.mp4"));
+    }
+
+    /// Ten seconds of sound followed by ten seconds of silence.
+    fn sound_then_silence(dir: &Path) -> PathBuf {
+        let path = dir.join("audio.wav");
+        let half = 10 * 16_000;
+        write_wav(&path, &[vec![8_000; half], vec![0; half]].concat());
+        path
+    }
+
+    #[test]
+    fn test_every_window_of_an_online_video_gets_its_own_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let audio = sound_then_silence(dir.path());
+        // The seconds of audio in a window, and whether there is sound in it.
+        let window = |args: serde_json::Value| {
+            let mut json = json!({ "file_path": "https://youtu.be/abc" });
+            json.as_object_mut()
+                .unwrap()
+                .extend(args.as_object().unwrap().clone());
+            let wav = window_to_wav(&request_from(json), &audio).unwrap();
+            let samples = read_wav_samples(wav.path().to_str().unwrap()).unwrap();
+            (samples.len() / 16_000, samples.iter().any(|&s| s > 0.1))
+        };
+        assert_eq!(
+            window(json!({ "start_timestamp": "2", "duration_secs": 5 })),
+            (5, true)
+        );
+        assert_eq!(
+            window(json!({ "start_timestamp": "00:12", "duration_secs": 5 })),
+            (5, false)
+        );
+        assert_eq!(window(json!({ "start_timestamp": "12" })), (8, false));
+        assert_eq!(window(json!({})), (20, true));
+    }
+
+    #[test]
+    fn test_online_videos_take_minutes_past_the_hour_as_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let audio = sound_then_silence(dir.path());
+        let start = json!({ "file_path": "https://youtu.be/abc", "start_timestamp": "90:00" });
+        assert!(window_to_wav(&request_from(start), &audio).is_ok());
     }
 
     #[test]

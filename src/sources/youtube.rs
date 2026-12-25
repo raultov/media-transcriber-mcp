@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
-use super::ytdlp::{ytdlp_download_audio, ytdlp_download_video};
+use super::ytdlp::{DownloadedAudio, ytdlp_download_audio, ytdlp_download_video};
 
 /// Returns `true` when `query` is a YouTube URL or a free-text search query
 /// (i.e. not a local file path and not a Vimeo / other-platform URL).
@@ -39,12 +39,10 @@ pub fn download_youtube_video(query: &str, browser_cookies: Option<&str>) -> Res
 
 pub fn download_youtube_audio(
     query: &str,
-    start_timestamp: Option<&str>,
-    duration_secs: Option<u64>,
     browser_cookies: Option<&str>,
-) -> Result<PathBuf> {
+) -> Result<DownloadedAudio> {
     let url = youtube_query_to_url(query);
-    ytdlp_download_audio(&url, start_timestamp, duration_secs, browser_cookies)
+    ytdlp_download_audio(&url, browser_cookies)
 }
 
 // ── internal helpers ──────────────────────────────────────────────────────────
