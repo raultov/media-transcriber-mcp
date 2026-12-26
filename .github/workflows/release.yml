@@ -199,11 +199,19 @@ jobs:
       - name: Select GPU backend
         shell: bash
         run: .github/scripts/release-gpu-backend.sh "${{ join(matrix.targets, ' ') }}"
+      # Hand-added: the CPU whisper.cpp is built for. See the script header.
+      - name: Select CPU flags
+        shell: bash
+        run: .github/scripts/release-cpu-flags.sh "${{ join(matrix.targets, ' ') }}"
       - name: Build artifacts
         run: |
           # Actually do builds and make zips and whatnot
           dist build ${{ needs.plan.outputs.tag-flag }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
+      # Hand-added: an unoptimized build works, only many times slower.
+      - name: Check that whisper.cpp was optimized
+        shell: bash
+        run: .github/scripts/release-cpu-flags.sh --check "${{ join(matrix.targets, ' ') }}"
       - id: cargo-dist
         name: Post-build
         # We force bash here just because github makes it really hard to get values up

@@ -86,6 +86,9 @@ CHANGELOG.md          release notes (Keep a Changelog)
   scripts/release-gpu-backend.sh
                           per-target GPU backend for the release binaries
                           (Vulkan / Metal / none) and the Vulkan toolchain
+  scripts/release-cpu-flags.sh
+                          per-target CPU flags for the release binaries, and
+                          the check that whisper.cpp was optimized
 src/
   main.rs             CLI + MCP server wiring (stdio)
   audio/
