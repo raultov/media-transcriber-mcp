@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
+## [0.13.2] - 2026-12-26
+
+### Fixed
+
+- **The Windows binary decoded some 15 times slower than it should on the CPU.** whisper.cpp was built without optimizing: the `cmake` crate drops `/O2` with the Visual Studio generator and `whisper-rs-sys` does not put it back. On a 4-core GitHub runner, 11 seconds of speech with `base` took 49 s with 0.13.1, and take 3.2 s now. Earlier Windows releases were built the same way. The vendored `whisper-rs-sys` now passes the flags, and the release job fails if any target is built without them.
+
+### Changed
+
+- **The Linux arm64 binary is almost four times faster on the CPU, and needs ARMv8.2** with the `fp16` and `dotprod` extensions (Raspberry Pi 5, AWS Graviton2 and later). On an older CPU, such as a Raspberry Pi 4, install with Cargo.
+- The README explains the two variables that `cargo install` from crates.io needs on Windows, where the upstream `whisper-rs-sys` is used.
+
 ## [0.13.1] - 2026-12-25
 
 ### Fixed
