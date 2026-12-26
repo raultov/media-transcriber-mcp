@@ -48,6 +48,10 @@ holds the whole patch; review it with
 
 `build.rs`:
 
+- Passes `/O2 /Ob2 /DNDEBUG` (and `/EHsc` for C++) when the target is MSVC.
+  Upstream passes no optimization flags there: the `cmake` crate strips them
+  from `CMAKE_<LANG>_FLAGS_RELEASE` with the Visual Studio generator, and
+  whisper.cpp ends up 15 times slower on the CPU, with ggml's `assert`s on.
 - No longer emits `rustc-link-lib=vulkan` / `vulkan-1`. The Vulkan SDK (headers
   and `glslc`) is still needed at build time.
 - Reruns when `whisper.cpp/` changes and refreshes the copy of it in `OUT_DIR`.
@@ -69,3 +73,5 @@ left untouched; they do not affect this crate's `-D warnings` gates.
    Vulkan loader at run time.
 3. Check the binary: `readelf -d` must not list `libvulkan`, and a transcription
    must succeed in a container without it.
+4. The release job checks the optimization flags of every target
+   (`.github/scripts/release-cpu-flags.sh --check`).

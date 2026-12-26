@@ -199,6 +199,16 @@ fn main() {
         println!("cargo:rustc-link-lib=advapi32");
     }
 
+    if target.contains("msvc") {
+        // Patched: with the Visual Studio generator the cmake crate replaces
+        // CMAKE_<LANG>_FLAGS_RELEASE with cc's flags minus the optimization
+        // ones, "to let cmake deal with them", so nothing optimizes.
+        for flag in ["/O2", "/Ob2", "/DNDEBUG"] {
+            config.cflag(flag).cxxflag(flag);
+        }
+        config.cxxflag("/EHsc");
+    }
+
     if cfg!(feature = "coreml") {
         config.define("WHISPER_COREML", "ON");
         config.define("WHISPER_COREML_ALLOW_FALLBACK", "1");
