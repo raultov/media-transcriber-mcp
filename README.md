@@ -265,6 +265,8 @@ Loading is cheap once the model file is in the operating system's file cache (0.
 
 **Threading.** The decoder uses half the logical CPU count, capped at 16. Whisper is memory-bandwidth bound and SMT siblings make it *slower*: measured on a 16-core/32-thread Ryzen 9 7950X, 16 threads took 104 s for a 5-minute clip while 32 threads took 768–1397 s. Concurrent transcription calls are serialized internally and stream MCP `notifications/progress` updates (every 5 s and on decoder progress ticks) so parallel requests neither thrash CPU threads nor trigger MCP client inactivity timeouts.
 
+**CPU requirements of the prebuilt binaries.** On x86_64, a CPU with AVX2 (Intel Haswell, AMD Excavator, and later). On Linux arm64, ARMv8.2 with the `fp16` and `dotprod` extensions, such as a Raspberry Pi 5 or an AWS Graviton2; on an older one, such as a Raspberry Pi 4, install with Cargo.
+
 ## GPU acceleration
 
 The prebuilt binaries (shell, PowerShell, npm and Homebrew installers, and the archives on GitHub Releases) **use the GPU automatically when there is one** and run on the CPU otherwise. There is nothing to choose at install time:
@@ -319,6 +321,14 @@ You also need `cmake` and a C/C++ compiler, as for the CPU build.
 make install FEATURES=vulkan
 # from crates.io (upstream whisper.cpp: a vulkan build then needs libvulkan to start):
 cargo install media-transcriber-mcp --locked --features vulkan   # or metal / cuda
+```
+
+**On Windows, `cargo install` from crates.io needs two variables**, or whisper.cpp is built without optimizing and decodes some 15 times slower on the CPU. The prebuilt binaries and a build from this repository do not need them:
+
+```powershell
+$env:CMAKE_C_FLAGS_RELEASE = "/MD /O2 /Ob2 /DNDEBUG"
+$env:CMAKE_CXX_FLAGS_RELEASE = "/MD /O2 /Ob2 /DNDEBUG /EHsc /utf-8"
+cargo install media-transcriber-mcp --locked
 ```
 
 ## Tips for accurate transcription
