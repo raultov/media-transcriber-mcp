@@ -44,6 +44,10 @@ holds the whole patch; review it with
   allocated. Upstream skips that buffer, and a `GGML_ASSERT` ends the process
   when its tensors are used, so the fallback to the CPU never happened on a
   GPU with too little free memory.
+- `whisper_encode_internal()` does not encode the same audio twice in a row.
+  Detecting the language encodes the first window, and the transcription then
+  starts with the same one, so upstream pays for it twice. On a CPU it is most
+  of the wait for a short recording. The text does not change.
 
 `whisper.cpp/ggml/src/ggml-vulkan/CMakeLists.txt`:
 

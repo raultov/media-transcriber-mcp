@@ -880,6 +880,7 @@ struct whisper_state {
 
     // helpers for GPU offloading
     std::vector<float> inp_mel;
+    bool encoded = false; // kv_cross holds the result of encoding inp_mel
     std::vector<float> inp_mask;
 
     // decode output (2-dimensional array: [n_tokens][n_vocab])
@@ -2367,6 +2368,33 @@ static bool whisper_encode_internal(
                    void * abort_callback_data) {
     const int64_t t_start_us = ggml_time_us();
 
+    // the input
+    {
+        const auto & mel_inp = wstate.mel;
+        const int n_ctx      = wstate.exp_n_audio_ctx > 0 ? wstate.exp_n_audio_ctx : wctx.model.hparams.n_audio_ctx;
+
+        assert(mel_inp.n_mel == wctx.model.hparams.n_mels);
+
+        std::vector<float> inp_mel(2*n_ctx*mel_inp.n_mel, 0.0f);
+
+        const int i0 = std::min(mel_offset,           mel_inp.n_len);
+        const int i1 = std::min(mel_offset + 2*n_ctx, mel_inp.n_len);
+
+        for (int j = 0; j < mel_inp.n_mel; ++j) {
+            for (int i = i0; i < i1; ++i) {
+                inp_mel[j*2*n_ctx + (i - i0)] = mel_inp.data[j*mel_inp.n_len + i];
+            }
+        }
+
+        // it was encoded in the last call: that is how the language is detected before transcribing
+        if (wstate.encoded && inp_mel == wstate.inp_mel) {
+            return !(abort_callback && abort_callback(abort_callback_data));
+        }
+
+        wstate.encoded = false;
+        wstate.inp_mel = std::move(inp_mel);
+    }
+
     // conv
     {
         auto & sched = wstate.sched_conv.sched;
@@ -2381,29 +2409,10 @@ static bool whisper_encode_internal(
         struct ggml_tensor * mel = ggml_graph_get_tensor(gf, "mel");
 
         // set the input
-        {
-            const auto & mel_inp = wstate.mel;
-            const int n_ctx      = wstate.exp_n_audio_ctx > 0 ? wstate.exp_n_audio_ctx : wctx.model.hparams.n_audio_ctx;
+        assert(mel->type == GGML_TYPE_F32);
+        assert(ggml_nelements(mel) == (int64_t) wstate.inp_mel.size());
 
-            assert(mel->type == GGML_TYPE_F32);
-            assert(mel_inp.n_mel == wctx.model.hparams.n_mels);
-
-            wstate.inp_mel.resize(ggml_nelements(mel));
-
-            float * dst = wstate.inp_mel.data();
-            memset(dst, 0, ggml_nbytes(mel));
-
-            const int i0 = std::min(mel_offset,           mel_inp.n_len);
-            const int i1 = std::min(mel_offset + 2*n_ctx, mel_inp.n_len);
-
-            for (int j = 0; j < mel_inp.n_mel; ++j) {
-                for (int i = i0; i < i1; ++i) {
-                    dst[j*2*n_ctx + (i - i0)] = mel_inp.data[j*mel_inp.n_len + i];
-                }
-            }
-
-            ggml_backend_tensor_set(mel, wstate.inp_mel.data(), 0, ggml_nelements(mel)*sizeof(float));
-        }
+        ggml_backend_tensor_set(mel, wstate.inp_mel.data(), 0, ggml_nelements(mel)*sizeof(float));
 
         if (!whisper_encode_external(wstate)) {
             if (!ggml_graph_compute_helper(sched, gf, n_threads)) {
@@ -2451,6 +2460,8 @@ static bool whisper_encode_internal(
             return false;
         }
     }
+
+    wstate.encoded = true;
 
     wstate.t_encode_us += ggml_time_us() - t_start_us;
     wstate.n_encode++;

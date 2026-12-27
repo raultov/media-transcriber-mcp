@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
+## [Unreleased]
+
+### Changed
+
+- **A call that does not name the language no longer pays for it twice.** whisper.cpp encoded the first 30 s once to detect the language and again to transcribe them; the vendored copy keeps the result. On the CPU of a Ryzen 9 7950X, a clip of 5 s with `large-v3-turbo-q5_0` takes 5.8 s instead of 10.7, and with `base` 0.6 s instead of 0.8. The text does not change.
+
 ## [0.13.3] - 2026-12-27
 
 ### Fixed
