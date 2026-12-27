@@ -38,6 +38,13 @@ holds the whole patch; review it with
   a C entry point (called by `whisper_rs::vulkan::list_devices`), and a C++
   exception crossing it aborts the Rust process.
 
+`whisper.cpp/src/whisper.cpp`:
+
+- `whisper_model_load()` returns an error when a buffer of the model cannot be
+  allocated. Upstream skips that buffer, and a `GGML_ASSERT` ends the process
+  when its tensors are used, so the fallback to the CPU never happened on a
+  GPU with too little free memory.
+
 `whisper.cpp/ggml/src/ggml-vulkan/CMakeLists.txt`:
 
 - The `vulkan-shaders-gen` sub-project builds in `vsg/` and `vsg-b/` at the top

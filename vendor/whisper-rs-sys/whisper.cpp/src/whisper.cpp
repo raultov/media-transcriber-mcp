@@ -1855,6 +1855,9 @@ static bool whisper_model_load(struct whisper_model_loader * loader, whisper_con
 
             size_t size_main = ggml_backend_buffer_get_size(buf);
             WHISPER_LOG_INFO("%s: %12s total size = %8.2f MB\n", __func__, ggml_backend_buffer_name(buf), size_main / 1e6);
+        } else {
+            WHISPER_LOG_ERROR("%s: failed to allocate the %s buffer of the model\n", __func__, ggml_backend_buft_name(buft));
+            return false;
         }
     }
 

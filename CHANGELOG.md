@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
+## [0.13.3] - unreleased
+
+### Fixed
+
+- **The server no longer dies when the model does not fit in the free memory of the GPU**, such as while a local LLM or a game has it. whisper.cpp ignored that the memory could not be allocated and aborted; the vendored copy reports it now, and the model is loaded on the CPU, as was meant.
+
 ## [0.13.2] - 2026-12-26
 
 ### Fixed
