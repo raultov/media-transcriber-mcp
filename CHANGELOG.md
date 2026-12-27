@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
-## [0.13.3] - unreleased
+## [0.13.3] - 2026-12-27
 
 ### Fixed
 
