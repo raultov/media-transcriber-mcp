@@ -11,7 +11,7 @@ Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
 ### Fixed
 
-- **A transcription on the CPU no longer takes forever while other programs use it**, such as a build. The threads of whisper.cpp wait for each other thousands of times, and they did it without letting go of the processor, even when the one they waited for needed it. With 12 of 16 processors taken, 9 seconds of speech with `base` took over 30 s, and now 0.8; with all of them, 11 s and now 1.5. The vendored copy sleeps while it waits, and uses fewer threads for the decoder when they get in each other's way. With a free CPU nothing changes, and neither does the text. `cargo install` from crates.io does not have it, as it uses the upstream `whisper-rs-sys`.
+- **A transcription on the CPU no longer takes forever while other programs use it**, such as a build. The threads of whisper.cpp wait for each other thousands of times, and they did it without letting go of the processor, even when the one they waited for needed it. With 12 of 16 processors taken, 9 seconds of speech with `base` took from 15 to over 40 s, and now 1; with the 4 of a GitHub runner with Windows taken, 11 seconds took almost 3 minutes, and now 7 s. A longer one no longer depends on what else is open: 5 minutes of audio took from 14 to 36 s, and now 14. The vendored copy sleeps while it waits, and uses fewer threads for the decoder when they get in each other's way. With a free CPU nothing changes, and neither does the text. `cargo install` from crates.io does not have it, as it uses the upstream `whisper-rs-sys`.
 
 ## [0.13.4] - 2026-12-27
 
