@@ -5,6 +5,7 @@
 #include "ggml-cpp.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
+#include "ggml-cpu.h"
 
 #ifdef WHISPER_USE_COREML
 #include "coreml/whisper-encoder.h"
@@ -846,6 +847,9 @@ struct whisper_state {
     int32_t n_prompt = 0; // number of decoder calls with n_tokens >  1  (prompt encoding)
     int32_t n_fail_p = 0; // number of logprob threshold failures
     int32_t n_fail_h = 0; // number of entropy threshold failures
+
+    int32_t n_threads_decode = 0; // threads that suit the decoder now, see whisper_tune_decoder()
+    int32_t n_decode_calm    = 0; // number of decoder calls since the last change whose threads did not sleep
 
     // number of decoders for which we have constructed the KV cache
     int32_t kv_self_n_dec = 0;
@@ -2349,6 +2353,27 @@ static struct ggml_cgraph * whisper_build_graph_cross(
     return gf;
 }
 
+// Chooses the threads of the decoder, from how the last graph went with n_threads of the n_threads_max asked for.
+//
+// For each token the decoder computes hundreds of tiny operations, and after each one its threads wait for the last of
+// them. When other programs use the processors, there is nearly always one that is not running, so the fewer, the sooner.
+// That is when they sleep while they wait.
+static void whisper_tune_decoder(
+          whisper_state & wstate,
+              const int   n_threads,
+              const int   n_threads_max,
+          const int64_t   t_compute_us,
+          const int64_t   t_asleep_us) {
+    if (n_threads > 1 && t_asleep_us*100 > t_compute_us*(n_threads - 1)*15) {
+        wstate.n_threads_decode = std::max(std::min(2, n_threads_max), n_threads/2);
+        wstate.n_decode_calm    = 0;
+    } else if (++wstate.n_decode_calm >= 16) {
+        // the processors may be free again
+        wstate.n_threads_decode = std::min(n_threads*2, n_threads_max);
+        wstate.n_decode_calm    = 0;
+    }
+}
+
 // evaluate the encoder with the given state
 //
 // given audio recording (more specifically, its log mel spectrogram), runs forward pass of the encoder
@@ -2394,6 +2419,9 @@ static bool whisper_encode_internal(
         wstate.encoded = false;
         wstate.inp_mel = std::move(inp_mel);
     }
+
+    const int64_t  t_compute_us = ggml_time_us();
+    const uint32_t t_asleep_us  = ggml_barrier_asleep_us();
 
     // conv
     {
@@ -2462,6 +2490,10 @@ static bool whisper_encode_internal(
     }
 
     wstate.encoded = true;
+
+    // the decoder comes next, so it can start with the threads that suit it
+    wstate.n_threads_decode = n_threads;
+    whisper_tune_decoder(wstate, n_threads, n_threads, ggml_time_us() - t_compute_us, ggml_barrier_asleep_us() - t_asleep_us);
 
     wstate.t_encode_us += ggml_time_us() - t_start_us;
     wstate.n_encode++;
@@ -2955,9 +2987,15 @@ static bool whisper_decode_internal(
 
         logits = ggml_graph_node(gf, -1);
 
-        if (!ggml_graph_compute_helper(sched, gf, n_threads)) {
+        const int      n_threads_cur = wstate.n_threads_decode > 0 ? std::min(wstate.n_threads_decode, n_threads) : n_threads;
+        const int64_t  t_compute_us  = ggml_time_us();
+        const uint32_t t_asleep_us   = ggml_barrier_asleep_us();
+
+        if (!ggml_graph_compute_helper(sched, gf, n_threads_cur)) {
             return false;
         }
+
+        whisper_tune_decoder(wstate, n_threads_cur, n_threads, ggml_time_us() - t_compute_us, ggml_barrier_asleep_us() - t_asleep_us);
     }
 
     logits_out.resize(n_tokens*n_vocab);

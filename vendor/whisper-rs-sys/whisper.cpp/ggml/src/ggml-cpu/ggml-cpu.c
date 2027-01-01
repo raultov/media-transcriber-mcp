@@ -460,6 +460,7 @@ struct ggml_threadpool {
     atomic_int n_graph;       // updated when there is work to be done (i.e each graph) holds graph and active thread counts.
     atomic_int GGML_CACHE_ALIGN n_barrier;
     atomic_int GGML_CACHE_ALIGN n_barrier_passed;
+    atomic_int GGML_CACHE_ALIGN n_barrier_asleep; // threads that sleep until the barrier passes
     atomic_int GGML_CACHE_ALIGN current_chunk; // currently processing chunk during Mat_Mul, shared between all the threads.
 
     // these are atomic as an annotation for thread-sanitizer
@@ -471,6 +472,7 @@ struct ggml_threadpool {
     int          n_threads;   // Number of threads in the pool
     int32_t      prio;        // Scheduling priority
     uint32_t     poll;        // Polling level (0 - no polling)
+    bool         disposable;  // Created for a single graph
 
     enum ggml_status ec;
 };
@@ -544,6 +546,39 @@ struct ggml_state {
 
 static struct ggml_state g_state = {0};
 
+// How long a thread spins at a barrier before it sleeps. In time and not in turns, as a turn takes from 1 to 40 ns
+// depending on the processor.
+#define GGML_BARRIER_SPIN_US 100
+
+static atomic_int g_barrier_asleep_us = 0;
+
+uint32_t ggml_barrier_asleep_us(void) {
+    return (uint32_t) atomic_load_explicit(&g_barrier_asleep_us, memory_order_relaxed);
+}
+
+#ifndef GGML_USE_OPENMP
+// Sleeps until the barrier passes. A thread that takes this long to arrive is probably not running, because other
+// programs use the processors. If the rest kept spinning, one of them could be using the processor that it needs, and
+// everybody would wait until the system ends that turn, some milliseconds later, at each of the thousands of barriers.
+static void ggml_barrier_sleep(struct ggml_threadpool * tp, int n_passed) {
+    const int64_t t_start_us = ggml_time_us();
+
+    // The last thread changes n_barrier_passed and then reads n_barrier_asleep. Here it is the other way around, so either
+    // that thread sees this one and wakes it, or this one sees that the barrier has passed.
+    atomic_fetch_add_explicit(&tp->n_barrier_asleep, 1, memory_order_seq_cst);
+
+    ggml_mutex_lock_shared(&tp->mutex);
+    while (atomic_load_explicit(&tp->n_barrier_passed, memory_order_seq_cst) == n_passed) {
+        ggml_cond_wait(&tp->cond, &tp->mutex);
+    }
+    ggml_mutex_unlock_shared(&tp->mutex);
+
+    atomic_fetch_add_explicit(&tp->n_barrier_asleep, -1, memory_order_seq_cst);
+
+    atomic_fetch_add_explicit(&g_barrier_asleep_us, (int) (ggml_time_us() - t_start_us), memory_order_relaxed);
+}
+#endif
+
 void ggml_barrier(struct ggml_threadpool * tp) {
     int n_threads = atomic_load_explicit(&tp->n_graph, memory_order_relaxed) & GGML_THREADPOOL_N_THREADS_MASK;
     if (n_threads == 1) {
@@ -564,12 +599,31 @@ void ggml_barrier(struct ggml_threadpool * tp) {
 
         // exit barrier (full seq-cst fence)
         atomic_fetch_add_explicit(&tp->n_barrier_passed, 1, memory_order_seq_cst);
+
+        if (atomic_load_explicit(&tp->n_barrier_asleep, memory_order_seq_cst) > 0) {
+            ggml_mutex_lock(&tp->mutex);
+            ggml_cond_broadcast(&tp->cond);
+            ggml_mutex_unlock(&tp->mutex);
+        }
         return;
     }
 
     // wait for other threads
-    while (atomic_load_explicit(&tp->n_barrier_passed, memory_order_relaxed) == n_passed) {
+    int64_t t_sleep_us = 0;
+    for (int i = 1; atomic_load_explicit(&tp->n_barrier_passed, memory_order_relaxed) == n_passed; i++) {
         ggml_thread_cpu_relax();
+
+        // not at every turn, as the clock is slower than them
+        if (i % 256 == 0) {
+            const int64_t t_us = ggml_time_us();
+
+            if (t_sleep_us == 0) {
+                t_sleep_us = t_us + GGML_BARRIER_SPIN_US;
+            } else if (t_us >= t_sleep_us) {
+                ggml_barrier_sleep(tp, n_passed);
+                break;
+            }
+        }
     }
 
     // exit barrier (full seq-cst fence)
@@ -3060,6 +3114,9 @@ static thread_ret_t ggml_graph_compute_secondary_thread(void* data) {
         if (state->pending) {
             state->pending = false;
             ggml_graph_compute_thread(state);
+
+            // there will be no other graph to spin for
+            if (threadpool->disposable) break;
         }
     }
 
@@ -3114,6 +3171,7 @@ static struct ggml_threadpool * ggml_threadpool_new_impl(
         threadpool->n_graph          = 0;
         threadpool->n_barrier        = 0;
         threadpool->n_barrier_passed = 0;
+        threadpool->n_barrier_asleep = 0;
         threadpool->current_chunk    = 0;
         threadpool->stop             = false;
         threadpool->pause            = tpp->paused;
@@ -3122,6 +3180,7 @@ static struct ggml_threadpool * ggml_threadpool_new_impl(
         threadpool->n_threads        = tpp->n_threads;
         threadpool->poll             = tpp->poll;
         threadpool->prio             = tpp->prio;
+        threadpool->disposable       = cgraph != NULL;
         threadpool->ec               = GGML_STATUS_SUCCESS;
     }
 

@@ -48,6 +48,28 @@ holds the whole patch; review it with
   Detecting the language encodes the first window, and the transcription then
   starts with the same one, so upstream pays for it twice. On a CPU it is most
   of the wait for a short recording. The text does not change.
+- `whisper_tune_decoder()` gives the decoder fewer threads, down to 2, when they
+  spend over 15 % of the time asleep at the barriers described below, and more
+  again after 16 tokens without that. Each token is hundreds of tiny operations,
+  and with a full CPU 2 threads may take a third of the time of 8.
+
+`whisper.cpp/ggml/src/ggml-cpu/ggml-cpu.c` and `ggml/include/ggml-cpu.h`:
+
+- `ggml_barrier()` sleeps when it has waited for 100 µs. Upstream spins for as
+  long as it takes. The threads wait for each other after every operation,
+  thousands of times in a text, and when one of them is not running, because
+  another program or another of them has its processor, the ones that spin only
+  keep it from running: each barrier takes the milliseconds of a turn. With 12 of
+  16 processors taken by other programs, 9 s of speech with `base` and 8 threads
+  took over 30 s, and takes 0.8; with all of them, 11 s and 1.5. On a free CPU it
+  takes what it did. llama.cpp has the same problem. A change that yielded after
+  2048 turns ([#29258](https://github.com/ggml-org/llama.cpp/pull/29258)) was
+  closed, as it cost up to 10 % on a free Apple CPU, where a turn lasts next to
+  nothing; yielding did not help with a full CPU either. Hence the time and the
+  sleep.
+- The threads of a graph end with it. Upstream's spin up to 85 ms more for
+  another graph, which whisper.cpp never gives them.
+- `ggml_barrier_asleep_us()` tells how long threads have slept at barriers.
 
 `whisper.cpp/ggml/src/ggml-vulkan/CMakeLists.txt`:
 
@@ -86,3 +108,5 @@ left untouched; they do not affect this crate's `-D warnings` gates.
    must succeed in a container without it.
 4. The release job checks the optimization flags of every target
    (`.github/scripts/release-cpu-flags.sh --check`).
+5. Run the workflow *Busy CPU* of media-transcriber-dictate, which times a text
+   while other programs use the CPU, on Linux, macOS and Windows.
