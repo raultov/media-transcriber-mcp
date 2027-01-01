@@ -93,8 +93,8 @@ fn case(name: &'static str, clip: &'static str, args: Value) -> Case {
     Case { name, clip, args }
 }
 
-/// Every output format, VAD on and off, prompt, replacements, offset,
-/// translation, pauses, silence and a long run without VAD.
+/// Every output format, VAD on and off, prompt, replacements, offset, a short
+/// clip, translation, pauses, silence and a long run without VAD.
 fn cases() -> Vec<Case> {
     let speech = "speech_30s.wav";
     vec![
@@ -137,6 +137,7 @@ fn cases() -> Vec<Case> {
                 "start_timestamp": "00:00:10", "duration_secs": 15
             }),
         ),
+        case("short_text", "speech_15s.wav", json!({"language": "es"})),
         case(
             "speech_translate",
             speech,

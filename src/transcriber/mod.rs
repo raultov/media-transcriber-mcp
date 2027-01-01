@@ -380,7 +380,7 @@ async fn transcribe_with_whisper(
         whisper: resolved_model,
         vad: resolve_vad_model(req),
     };
-    let opts = decode_options(req);
+    let opts = decode_options(req, model.vad.is_some());
     let output_format = req.output_format;
     let engine = Arc::clone(&engine.engine);
 
@@ -409,11 +409,13 @@ async fn transcribe_with_whisper(
 /// Beam width of every decode. Changing it changes the transcripts.
 const BEAM_SIZE: u8 = 5;
 
-/// The decoder settings for `req`.
+/// The decoder settings for `req`. `vad` is whether the silence is cut out
+/// before decoding.
 ///
 /// The output format matters here, not only when rendering: `text_speakers`
 /// switches speaker-turn detection on in the decoder itself.
-fn decode_options(req: &TranscribeRequest) -> DecodeOptions {
+fn decode_options(req: &TranscribeRequest, vad: bool) -> DecodeOptions {
+    let speaker_turns = req.output_format.needs_speaker_turns();
     DecodeOptions {
         task: if req.task == "translate" {
             Task::Translate
@@ -427,9 +429,13 @@ fn decode_options(req: &TranscribeRequest) -> DecodeOptions {
         // whisper.cpp may silently decode on the CPU (no device found), where
         // a cap made a 30 s clip ~3x slower.
         threads: default_threads(),
-        speaker_turns: req.output_format.needs_speaker_turns(),
+        speaker_turns,
         start_offset_secs: req.start_ts.as_deref().map_or(0, parse_timestamp_to_secs),
         replacements: req.replacements.clone(),
+        // As good as the whole window in 390 sentences of FLEURS, in some 40 %
+        // less time. Without VAD, `base` got 1.4 % more of the words wrong in
+        // 120. With speaker turns it was not tried.
+        fit_window: vad && !speaker_turns,
     }
 }
 
@@ -886,7 +892,10 @@ mod tests {
             ("text_speakers", true),
         ] {
             let req = request_from(json!({ "file_path": "a.mp4", "output_format": format }));
-            assert_eq!(decode_options(&req).speaker_turns, turns, "{format}");
+            let opts = decode_options(&req, true);
+            assert_eq!(opts.speaker_turns, turns, "{format}");
+            assert_eq!(opts.fit_window, !turns, "{format}");
+            assert!(!decode_options(&req, false).fit_window, "{format}");
         }
     }
 
@@ -899,7 +908,7 @@ mod tests {
             "start_timestamp": "00:15:00",
             "replacements": { "Not.cafeta": "knot.kz" }
         }));
-        let opts = decode_options(&req);
+        let opts = decode_options(&req, true);
         assert_eq!(opts.task, Task::Transcribe);
         assert_eq!(opts.language.as_str(), "es");
         assert_eq!(opts.initial_prompt.as_deref(), Some("WebMCP"));
@@ -913,7 +922,7 @@ mod tests {
     fn test_decode_options_translate_only_for_the_exact_task_name() {
         let task = |name: &str| {
             let req = request_from(json!({ "file_path": "a.mp4", "task": name }));
-            decode_options(&req).task
+            decode_options(&req, true).task
         };
         assert_eq!(task("translate"), Task::Translate);
         assert_eq!(task("transcribe"), Task::Transcribe);

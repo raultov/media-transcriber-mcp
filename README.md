@@ -265,6 +265,8 @@ Loading is cheap once the model file is in the operating system's file cache (0.
 
 **Threading.** The decoder uses half the logical CPU count, capped at 16. Whisper is memory-bandwidth bound, so SMT siblings add nothing: on 8 cores of a Ryzen 9 7950X, a 5-minute clip takes 14 s with `base` on 8, 12 or 16 threads. While other programs use the CPU, the threads sleep when they wait for each other, and the decoder uses fewer. That is a patch of the binaries: with `cargo install`, which uses whisper.cpp as published, a busy CPU can make a transcription 30 times slower. Concurrent transcription calls are serialized internally and stream MCP `notifications/progress` updates (every 5 s and on decoder progress ticks) so parallel requests neither thrash CPU threads nor trigger MCP client inactivity timeouts.
 
+**Short audio.** With `base` and `small`, audio of under 25 s takes some 40 % less time: Whisper hears as much as it lasts, instead of 30 s. The text is as good with `vad` on, and a little worse without it, so then it is not done.
+
 **CPU requirements of the prebuilt binaries.** On x86_64, a CPU with AVX2 (Intel Haswell, AMD Excavator, and later). On Linux arm64, ARMv8.2 with the `fp16` and `dotprod` extensions, such as a Raspberry Pi 5 or an AWS Graviton2; on an older one, such as a Raspberry Pi 4, install with Cargo.
 
 ## GPU acceleration
@@ -292,7 +294,7 @@ Whisper backend: CPU (built with Vulkan, but no usable GPU was found)
 | `--no-gpu` | `WHISPER_NO_GPU=true` (also `1`, `yes`, `on`) | Decode on the CPU even when a GPU is available |
 | `--gpu-device <N>` | `WHISPER_GPU_DEVICE=<N>` | GPU to use on multi-GPU machines (default `0`) |
 
-If loading the model on the GPU fails (for example, not enough VRAM), the server logs a warning and retries on the CPU instead of failing the call.
+If loading the model on the GPU fails (for example, not enough VRAM), or something else takes its memory later, the server logs a warning and uses the CPU instead of failing the call.
 
 On the GPU, flash attention is turned on. Measured on an RTX 4060 Ti with `large-v3-turbo-q5_0` (5 minutes of Spanish speech, `language: es`):
 

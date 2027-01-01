@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
+## [Unreleased]
+
+### Changed
+
+- **Audio of under 25 s takes some 40 % less time with `base` and `small`**, with `vad` on, as it is by default. Whisper hears as much as the audio lasts, instead of 30 s. On 8 cores of a Ryzen 9 7950X, a sentence of 10 s takes 1.2 s with `small` instead of 2.2, and 0.4 s with `base` instead of 0.7. A few words may differ, but the text is as good: of 390 sentences in Spanish, English and Russian, `small` gets 9 % of the words wrong and `base` 15 %, either way. Longer audio and the other models, such as the default one, do not change.
+- `media-transcriber-core` 0.2.4, from 0.1.0.
+
+### Fixed
+
+- **The server no longer dies when something else fills the memory of the GPU once the model is there**, such as a local LLM or a game. The Linux and Windows binaries check the free memory before each transcription, and go on with the CPU when it is not enough.
+
 ## [0.13.5] - 2027-01-01
 
 ### Fixed
