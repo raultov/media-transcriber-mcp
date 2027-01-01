@@ -11,7 +11,7 @@ Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
 ### Changed
 
-- **Audio of under 25 s takes some 40 % less time with `base` and `small`**, with `vad` on, as it is by default. Whisper hears as much as the audio lasts, instead of 30 s. On 8 cores of a Ryzen 9 7950X, a sentence of 10 s takes 1.2 s with `small` instead of 2.2, and 0.4 s with `base` instead of 0.7. A few words may differ, but the text is as good: of 390 sentences in Spanish, English and Russian, `small` gets 9 % of the words wrong and `base` 15 %, either way. Longer audio and the other models, such as the default one, do not change.
+- **Audio with under 25 s of speech takes some 40 % less time with `base` and `small`**, with `vad` on, as it is by default. Whisper hears as much as the audio lasts, instead of 30 s. On 8 cores of a Ryzen 9 7950X, a sentence of 10 s takes 1.2 s with `small` instead of 2.2, and 0.4 s with `base` instead of 0.7. A few words may differ, but the text is as good: of 390 sentences in Spanish, English and Russian, `small` gets 9 % of the words wrong and `base` 15 %, either way. With more speech, or with the other models, such as the default one, nothing changes.
 - `media-transcriber-core` 0.2.4, from 0.1.0.
 
 ### Fixed
