@@ -153,7 +153,9 @@ The maintainer's release checklist:
 2. Close the section in `CHANGELOG.md`: move it from `## [<version>] -
    <date>` to a released heading. `preflight` fails the release if that section
    is missing or empty.
-3. `make check-all` must be green.
+3. `make check-all` must be green. If `release.yml`, its scripts or
+   `dist-workspace.toml` changed, try them before the tag: `gh workflow run
+   release.yml` builds every target and publishes nothing.
 4. Commit, tag `vX.Y.Z` (exactly the `Cargo.toml` version) and push the tag.
    The release workflow then runs `preflight` and `gates`, builds the archives
    and the shell / PowerShell / npm / Homebrew installers, creates the GitHub
