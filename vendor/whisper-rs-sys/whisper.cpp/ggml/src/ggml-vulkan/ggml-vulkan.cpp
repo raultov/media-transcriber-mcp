@@ -828,6 +828,11 @@ struct vk_device_struct {
     std::unique_ptr<vk_memory_logger> memory_logger;
 
     ~vk_device_struct() {
+        // the build failed before the device was created, nothing to destroy
+        if (!device) {
+            return;
+        }
+
         VK_LOG_DEBUG("destroy device " << name);
 
         device.destroyFence(fence);
@@ -4469,7 +4474,6 @@ static vk_device ggml_vk_get_device(size_t idx) {
     if (vk_instance.devices[idx] == nullptr) {
         VK_LOG_DEBUG("Initializing new vk_device");
         vk_device device = std::make_shared<vk_device_struct>();
-        vk_instance.devices[idx] = device;
 
         device->memory_logger = std::unique_ptr<vk_memory_logger>(new vk_memory_logger());
 
@@ -5218,6 +5222,9 @@ static vk_device ggml_vk_get_device(size_t idx) {
         } else if (getenv("GGML_VK_FORCE_MMVQ")) {
             device->mmvq_mode = 1;
         }
+
+        // publish the device only when it is fully built
+        vk_instance.devices[idx] = device;
 
         return device;
     }
@@ -12979,9 +12986,14 @@ ggml_backend_buffer_type_t ggml_backend_vk_buffer_type(size_t dev_num) {
 
     VK_LOG_DEBUG("ggml_backend_vk_buffer_type(" << dev_num << ")");
 
-    vk_device dev = ggml_vk_get_device(dev_num);
-
-    return &dev->buffer_type;
+    // C code calls this, also just to list the devices. One whose memory is
+    // all taken cannot be opened, and that must not end the process.
+    try {
+        return &ggml_vk_get_device(dev_num)->buffer_type;
+    } catch (const std::exception & e) {
+        GGML_LOG_ERROR("ggml_vulkan: cannot open device %zu: %s\n", dev_num, e.what());
+        return nullptr;
+    }
 }
 
 // host buffer type
@@ -14262,7 +14274,13 @@ ggml_backend_t ggml_backend_vk_init(size_t dev_num) {
     VK_LOG_DEBUG("ggml_backend_vk_init(" << dev_num << ")");
 
     ggml_backend_vk_context * ctx = new ggml_backend_vk_context;
-    ggml_vk_init(ctx, dev_num);
+    try {
+        ggml_vk_init(ctx, dev_num);
+    } catch (const std::exception & e) {
+        GGML_LOG_ERROR("ggml_vulkan: cannot use device %zu: %s\n", dev_num, e.what());
+        delete ctx;
+        return nullptr;
+    }
 
     ggml_backend_t vk_backend = new ggml_backend {
         /* .guid    = */ ggml_backend_vk_guid(),

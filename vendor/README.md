@@ -40,6 +40,11 @@ holds the whole patch; review it with
 - `ggml_backend_vk_try_graph_compute()` stands in for `..._graph_compute()` and
   turns what Vulkan throws into an error, for the same reason. It throws when the
   memory of the GPU ends halfway, or its driver gives up.
+- `ggml_backend_vk_buffer_type()` and `ggml_backend_vk_init()` return null when the
+  device cannot be opened, as with less than 15 MiB of its memory free on an
+  NVIDIA. `list_devices` opens them all, only to list them, so the process ended
+  as soon as it started. `ggml_vk_get_device()` keeps a device only once it is
+  whole, as upstream's `master` does now, so that it can be opened later.
 
 `whisper.cpp/ggml/src/ggml-backend.cpp`:
 
@@ -123,5 +128,6 @@ left untouched; they do not affect this crate's `-D warnings` gates.
    (`.github/scripts/release-cpu-flags.sh --check`).
 5. Run the workflow *Busy CPU* of media-transcriber-dictate, which times a text
    while other programs use the CPU, on Linux, macOS and Windows.
-6. Fill the memory of a GPU with another program, before a transcription and
-   halfway through it: it must go on with the CPU or fail, and the process live.
+6. Fill the memory of a GPU with another program, before the process starts,
+   before a transcription and halfway through it: it must go on with the CPU or
+   fail, and the process live.
