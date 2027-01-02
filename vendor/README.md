@@ -37,6 +37,15 @@ holds the whole patch; review it with
 - `ggml_backend_vk_get_device_count()` catches exceptions and returns 0. It is
   a C entry point (called by `whisper_rs::vulkan::list_devices`), and a C++
   exception crossing it aborts the Rust process.
+- `ggml_backend_vk_try_graph_compute()` stands in for `..._graph_compute()` and
+  turns what Vulkan throws into an error, for the same reason. It throws when the
+  memory of the GPU ends halfway, or its driver gives up.
+
+`whisper.cpp/ggml/src/ggml-backend.cpp`:
+
+- `ggml_backend_sched_alloc_splits()` returns an error when it gets no memory for
+  a graph. It went on with a buffer that was not there. Upstream's `master` does
+  the same now.
 
 `whisper.cpp/src/whisper.cpp`:
 
@@ -44,6 +53,10 @@ holds the whole patch; review it with
   allocated. Upstream skips that buffer, and a `GGML_ASSERT` ends the process
   when its tensors are used, so the fallback to the CPU never happened on a
   GPU with too little free memory.
+- `whisper_init_state()` and `whisper_full_with_state()` return an error when they
+  get no memory. The first freed a batch that it had not made yet, and the second
+  the state of its caller, who freed it again. Upstream's `master` only has the
+  second one fixed.
 - `whisper_encode_internal()` does not encode the same audio twice in a row.
   Detecting the language encodes the first window, and the transcription then
   starts with the same one, so upstream pays for it twice. On a CPU it is most
@@ -110,3 +123,5 @@ left untouched; they do not affect this crate's `-D warnings` gates.
    (`.github/scripts/release-cpu-flags.sh --check`).
 5. Run the workflow *Busy CPU* of media-transcriber-dictate, which times a text
    while other programs use the CPU, on Linux, macOS and Windows.
+6. Fill the memory of a GPU with another program, before a transcription and
+   halfway through it: it must go on with the CPU or fail, and the process live.

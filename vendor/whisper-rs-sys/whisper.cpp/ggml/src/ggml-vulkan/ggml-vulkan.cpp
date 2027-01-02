@@ -14224,6 +14224,17 @@ static void ggml_backend_vk_event_wait(ggml_backend_t backend, ggml_backend_even
     ctx->transfer_ctx.reset();
 }
 
+// C code calls this, and an exception that crosses it ends the process: when the
+// memory of the GPU runs out halfway, or its driver gives up
+static ggml_status ggml_backend_vk_try_graph_compute(ggml_backend_t backend, ggml_cgraph * cgraph) {
+    try {
+        return ggml_backend_vk_graph_compute(backend, cgraph);
+    } catch (const vk::SystemError& e) {
+        GGML_LOG_ERROR("ggml_vulkan: %s\n", e.what());
+        return GGML_STATUS_FAILED;
+    }
+}
+
 // TODO: enable async and synchronize
 static ggml_backend_i ggml_backend_vk_interface = {
     /* .get_name                = */ ggml_backend_vk_name,
@@ -14236,7 +14247,7 @@ static ggml_backend_i ggml_backend_vk_interface = {
     /* .graph_plan_free         = */ NULL,
     /* .graph_plan_update       = */ NULL,
     /* .graph_plan_compute      = */ NULL,
-    /* .graph_compute           = */ ggml_backend_vk_graph_compute,
+    /* .graph_compute           = */ ggml_backend_vk_try_graph_compute,
     /* .event_record            = */ ggml_backend_vk_event_record,
     /* .event_wait              = */ ggml_backend_vk_event_wait,
     /* .graph_optimize          = */ ggml_vk_graph_optimize,

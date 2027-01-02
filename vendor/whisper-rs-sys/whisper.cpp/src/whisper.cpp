@@ -866,7 +866,7 @@ struct whisper_state {
 
     whisper_mel mel;
 
-    whisper_batch batch;
+    whisper_batch batch = {}; // whisper_free_state() may come before it is made
 
     whisper_decoder decoders[WHISPER_MAX_DECODERS];
 
@@ -7184,7 +7184,7 @@ int whisper_full_with_state(
                                 ctx->model.hparams.n_text_layer,
                                 GGML_PAD(ctx->model.hparams.n_text_ctx, 256)*factor)) {
                         WHISPER_LOG_ERROR("%s: whisper_kv_cache_init() failed for self-attention cache\n", __func__);
-                        whisper_free_state(state);
+                        // the state is the caller's, who frees it
                         return -7;
                     }
 
