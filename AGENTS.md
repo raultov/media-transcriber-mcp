@@ -91,6 +91,7 @@ CHANGELOG.md          release notes (Keep a Changelog)
                           the check that whisper.cpp was optimized
 src/
   main.rs             CLI + MCP server wiring (stdio)
+  crash.rs            keeps the audio in memory out of crash reports
   audio/
     mod.rs            transcribe_wav: WAV file -> media-transcriber-core
                       engine, and the model/VAD log lines

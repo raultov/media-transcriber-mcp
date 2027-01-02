@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
+## [Unreleased]
+
+### Fixed
+
+- **A crash leaves no audio behind.** Most Linux systems save the memory of a program that crashes, and Ubuntu may send it to its servers. That of this server, and of the programs it starts, is now kept out.
+
 ## [0.14.0] - 2027-01-01
 
 ### Changed

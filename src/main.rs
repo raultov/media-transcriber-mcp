@@ -1,4 +1,5 @@
 mod audio;
+mod crash;
 mod sources;
 mod transcriber;
 
@@ -147,6 +148,7 @@ fn check_dependencies() {
 
 #[tokio::main]
 async fn main() -> SdkResult<()> {
+    crash::keep_memory_out_of_reports();
     check_dependencies();
 
     // Initialize without stopping the server if arguments are missing
