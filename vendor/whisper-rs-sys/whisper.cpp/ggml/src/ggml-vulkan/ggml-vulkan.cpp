@@ -2444,6 +2444,15 @@ static std::vector<uint32_t> ggml_vk_find_memory_properties(const vk::PhysicalDe
     return indices;
 }
 
+// NVIDIA's driver remembers the smallest amount of memory that it has denied to a device, and denies as much or more,
+// however much is free, until some of that device is freed. Even a full GPU gives this little.
+static void ggml_vk_forget_denied_memory(vk_device& device, uint32_t memory_type_idx) {
+    try {
+        device->device.freeMemory(device->device.allocateMemory({ 64 * 1024, memory_type_idx }));
+    } catch (const vk::SystemError&) {
+    }
+}
+
 static vk_buffer ggml_vk_create_buffer(vk_device& device, size_t size, const std::initializer_list<vk::MemoryPropertyFlags> & req_flags_list,
                                        void *import_ptr = nullptr) {
     VK_LOG_DEBUG("ggml_vk_create_buffer(" << device->name << ", " << size << ", " << to_string(req_flags_list.begin()[0]) << ", " << to_string(req_flags_list.begin()[req_flags_list.size()-1]) << ")");
@@ -2556,6 +2565,7 @@ static vk_buffer ggml_vk_create_buffer(vk_device& device, size_t size, const std
                     done = true;
                     break;
                 } catch (const vk::SystemError& e) {
+                    ggml_vk_forget_denied_memory(device, *mtype_it);
                     // loop and retry
                     // during last attempt throw the exception
                     if (it + 1 == req_flags_list.end() && mtype_it + 1 == memory_type_indices.end()) {

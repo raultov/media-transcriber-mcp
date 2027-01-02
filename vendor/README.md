@@ -45,6 +45,11 @@ holds the whole patch; review it with
   NVIDIA. `list_devices` opens them all, only to list them, so the process ended
   as soon as it started. `ggml_vk_get_device()` keeps a device only once it is
   whole, as upstream's `master` does now, so that it can be opened later.
+- `ggml_vk_create_buffer()` takes 64 KiB and frees them each time it is denied
+  memory. NVIDIA's driver (580.196.11) remembers the smallest amount that it has
+  denied to a device, and denies as much or more, however much is free, until some
+  of that device is freed. If that happened while the model was being loaded, there
+  was nothing to free, and the process stayed on the CPU for good.
 
 `whisper.cpp/ggml/src/ggml-backend.cpp`:
 
@@ -129,5 +134,6 @@ left untouched; they do not affect this crate's `-D warnings` gates.
 5. Run the workflow *Busy CPU* of media-transcriber-dictate, which times a text
    while other programs use the CPU, on Linux, macOS and Windows.
 6. Fill the memory of a GPU with another program, before the process starts,
-   before a transcription and halfway through it: it must go on with the CPU or
-   fail, and the process live.
+   while it loads the model, before a transcription and halfway through it: it must
+   go on with the CPU or fail, and the process live. Once the memory is free, it
+   must use the GPU again.

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
+## [Unreleased]
+
+### Fixed
+
+- **With an NVIDIA GPU, the server could stay on the CPU until it was restarted**, if something else took the memory of the GPU just as the model was being loaded. The driver goes on denying a process as much memory as it has denied it once, or more, however much is free, until the process frees some. It is made to forget now. `cargo install` from crates.io does not have this, as it uses the upstream `whisper-rs-sys`.
+
 ## [0.14.1] - 2027-01-02
 
 ### Fixed
