@@ -11,7 +11,13 @@ Release notes live **here**, not in `README.md`. See `AGENTS.md` for the rule.
 
 ### Fixed
 
+- **The server goes back to the GPU once there is room for the model.** When something else took its memory, such as a local LLM or a game, the model moved to the CPU and stayed there until it had been idle for 10 minutes (`--model-idle-timeout`), however much memory was free: 30 seconds of speech with the default model went on taking 9.5 s instead of 0.5.
+- **The server no longer dies when the memory of the GPU runs out, whenever that happens.** 0.14.0 only looked at it before each transcription. With under 15 MiB left it did not even start; something else could take it while the speech was being found, which takes 7 s in an hour of audio; `medium` and `large-v3` need more than it asked for; and with under 60 MiB left it seemed to be plenty. Now the server looks again right before decoding and knows what each model takes. If the memory still runs out halfway, the call fails with an error and the next one works. `cargo install` from crates.io does not have that last part, as it uses the upstream `whisper-rs-sys`.
 - **A crash leaves no audio behind.** Most Linux systems save the memory of a program that crashes, and Ubuntu may send it to its servers. That of this server, and of the programs it starts, is now kept out.
+
+### Changed
+
+- `media-transcriber-core` 0.2.5, from 0.2.4.
 
 ## [0.14.0] - 2027-01-01
 

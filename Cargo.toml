@@ -45,7 +45,7 @@ metal = ["media-transcriber-core/metal"]
 # Whisper, VAD and the model cache. Always from crates.io, so this repository
 # builds on its own; a checkout next to it is used instead when both sit in
 # the media-transcriber/ development workspace (see AGENTS.md).
-media-transcriber-core = "0.2.4"
+media-transcriber-core = "0.2.5"
 rust-mcp-sdk = { version = "1.1.1", default-features = false, features = ["server", "macros", "stdio"] }
 tokio = { version = "1.37.0", features = ["full"] }
 anyhow = "1.0.86"

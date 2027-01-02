@@ -294,7 +294,7 @@ Whisper backend: CPU (built with Vulkan, but no usable GPU was found)
 | `--no-gpu` | `WHISPER_NO_GPU=true` (also `1`, `yes`, `on`) | Decode on the CPU even when a GPU is available |
 | `--gpu-device <N>` | `WHISPER_GPU_DEVICE=<N>` | GPU to use on multi-GPU machines (default `0`) |
 
-If loading the model on the GPU fails (for example, not enough VRAM), or something else takes its memory later, the server logs a warning and uses the CPU instead of failing the call.
+If the GPU cannot load the model, or has too little free memory for it, because a local LLM or a game has it, the server logs a warning and uses the CPU instead of failing the call. Once there is room again, the next call goes back to the GPU. Only a call whose memory is taken halfway through fails, and the next one works.
 
 On the GPU, flash attention is turned on. Measured on an RTX 4060 Ti with `large-v3-turbo-q5_0` (5 minutes of Spanish speech, `language: es`):
 
